@@ -1,0 +1,58 @@
+# ---- secrets / env (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# ---- python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.ipynb_checkpoints/
+
+# ---- data: only knowledge/, samples/ and the labelling notes are committed
+data/raw/*
+data/processed/*
+data/labels/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/labels/.gitkeep
+!data/labels/README.md
+
+# ---- ML artefacts / model binaries
+mlruns/
+mlartifacts/
+models/
+*.pkl
+*.joblib
+*.ubj
+reports/
+
+# ---- terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+!example.tfvars
+
+# ---- OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

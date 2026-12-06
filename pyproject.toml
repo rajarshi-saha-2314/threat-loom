@@ -1,0 +1,94 @@
+[project]
+name = "threatloom"
+version = "0.1.0"
+description = "Multi-agent AI security copilot for AWS: cloud threat detection, vulnerability prioritisation and IAM least privilege."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Rajarshi Saha" }]
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn[standard]>=0.55,<1",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<3",
+    "pytest>=9.2,<10",
+    "pytest-cov>=7.1,<8",
+    "httpx2>=2.18,<3",         # required by Starlette/FastAPI TestClient (replaces httpx)
+    "pre-commit>=4.7,<5",
+    "detect-secrets>=1.5,<2",
+]
+# Streamlit lives in its own group so the API image does not ship UI dependencies.
+ui = [
+    "streamlit>=1.68,<2",
+    "httpx2>=2.18,<3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/threatloom"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+extend-exclude = ["src/threatloom/db/migrations/versions", "notebooks"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "S",        # bandit (security)
+    "N",        # pep8-naming
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]   # assert is how pytest works
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["threatloom"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "integration: needs real services (Postgres via testcontainers)",
+    "smoke: runs against a deployed environment",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["threatloom"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

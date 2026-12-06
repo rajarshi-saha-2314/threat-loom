@@ -1,0 +1,9 @@
+# Force LF everywhere: shell scripts and Dockerfiles run inside Linux containers,
+# and CRLF would break them (core.autocrlf=true on this Windows machine).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.parquet binary
+*.gz binary
+*.tar binary

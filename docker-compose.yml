@@ -1,0 +1,78 @@
+# LOCAL development stack. Production uses deploy/docker-compose.prod.yml behind Caddy.
+# Every port is bound to 127.0.0.1 so nothing is reachable from the LAN.
+# Values come from .env (copy .env.example); compose refuses to start without a DB password.
+
+name: threatloom
+
+x-db-password: &db-password ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (copy .env.example to .env)}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-threatloom}
+      POSTGRES_PASSWORD: *db-password
+      POSTGRES_DB: ${POSTGRES_DB:-threatloom}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: infra/docker/mlflow.Dockerfile
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://${POSTGRES_USER:-threatloom}:${POSTGRES_PASSWORD}@db:5432/mlflow
+      MLFLOW_ARTIFACTS_DESTINATION: /mlflow/artifacts
+      # MLflow 3.x rejects unknown Host headers (DNS-rebinding protection). Allow the host
+      # browser (localhost) and other containers calling http://mlflow:5000.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost:*,127.0.0.1:*,mlflow:*"
+    volumes:
+      - mlflow-artifacts:/mlflow/artifacts
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-threatloom}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-threatloom}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: infra/docker/ui.Dockerfile
+    environment:
+      API_BASE_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  mlflow-artifacts:
