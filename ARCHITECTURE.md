@@ -111,6 +111,23 @@ flowchart LR
   (sensitive API, new-region burst, error spike, enumeration burst, new IP and agent).
   The ML models must beat it to be worth deploying.
 
+### Models and registry (Phase 3)
+
+```mermaid
+flowchart LR
+    D[dataset.parquet] --> U[train_unsupervised<br/>Isolation Forest]
+    D --> S[train_supervised<br/>XGBoost]
+    U -->|params, metrics, model| M[(MLflow<br/>tracking + registry)]
+    S -->|params, metrics, model| M
+    M -->|"alias production<br/>(only if val PR-AUC improves)"| E[evaluate.py<br/>and detection agent]
+```
+
+* Both models are kept: XGBoost ranks known attack patterns precisely, while Isolation
+  Forest flags novel behaviour it was never taught (see EVALUATION.md).
+* Model selection uses only the validation period; the test period is for reporting.
+* The sklearn model is stored with **skops** rather than pickle, so loading a tampered
+  artifact cannot execute code. XGBoost uses its native JSON/UBJ format.
+
 ## Deployment *(planned, Phase 10)*
 
 ## How it would scale *(planned)*

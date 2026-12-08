@@ -29,6 +29,16 @@ CloudTrail logs are **untrusted input**: request parameters, user agents and eve
 | Replayed or retried deliveries creating duplicate evidence | Unique `event_id` + `ON CONFLICT DO NOTHING` | `test_add_many_is_idempotent` |
 | Database credentials in config files | Alembic reads `DATABASE_URL` through settings (`SecretStr`); there is no `alembic.ini` holding a URL | `db/migrations/env.py` |
 
+## Controls in place (Phases 2–3: ML pipeline)
+
+| Risk | Control | Where / test |
+|---|---|---|
+| Model artifacts executing code on load (pickle deserialisation) | Isolation Forest saved with **skops**; only `sklearn.tree._tree.Tree` is trusted, explicitly, because our own pipeline produced the file. XGBoost uses its native format | `train_unsupervised.SKOPS_TRUSTED_TYPES` |
+| A worse or tampered model silently replacing production | Registry alias `production` moves only when validation PR-AUC strictly improves; every decision is tagged on the version | `ml/registry.py`; `test_should_promote` |
+| Data leakage inflating metrics | Chronological split; first-seen features read history backwards only; thresholds chosen on validation, never test | `ml/dataset.py`, `ml/features.py`; `test_first_seen_features_only_look_backwards` |
+| Raw logs, datasets or model binaries leaking via git | `data/raw`, `data/processed`, `mlruns/`, `mlflow.db`, model files gitignored; notebook plot images excluded from secret scanning by a narrow `"image/png"` line regex | `.gitignore`, `.secrets.baseline` |
+| MLflow UI exposed | MLflow binds to `127.0.0.1` with a host allow-list; it is never published through Caddy | `docker-compose.yml` |
+
 ## Threat model *(planned, Phase 7 and Phase 11)*
 
 Planned topics: prompt injection (direct and indirect, via retrieved chunks), secret and

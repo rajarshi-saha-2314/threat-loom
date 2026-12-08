@@ -79,7 +79,7 @@ SENSITIVE_ACTIONS: dict[str, str] = {
     "secretsmanager:GetSecretValue": "T1552",  # pragma: allowlist secret
     "ssm:GetParameters": "T1552",
     "ssm:GetParameter": "T1552",
-    "ec2:GetPasswordData": "T1552",
+    "ec2:GetPasswordData": "T1552",  # pragma: allowlist secret
     # Resource hijacking / execution (T1496, T1651)
     "ec2:RunInstances": "T1496",
     "ec2:CreateKeyPair": "T1098.004",

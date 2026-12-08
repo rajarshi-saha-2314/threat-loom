@@ -21,6 +21,7 @@ dependencies = [
     "scikit-learn>=1.9,<2",
     "mlflow-skinny==3.18.0",
     "xgboost-cpu>=3.4,<4",
+    "skops>=0.16.0",
 ]
 
 [dependency-groups]

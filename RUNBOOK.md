@@ -21,6 +21,8 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | Apply DB migrations | `make migrate` |
 | Load CloudTrail logs | `make ingest` (default `LOGS=data/raw/flaws_cloudtrail_logs.tar`). Idempotent: re-running inserts nothing new. Prints JSON stats to stdout (logs go to stderr). |
 | Build ML dataset | `make dataset`: exports `events` to `data/processed/events.parquet` (first run only; `--refresh` to redo), injects labelled attacks, builds 1-hour identity windows and a time-based train/val/test split (`dataset.parquet`). |
+| Train models | `make up` (MLflow at http://localhost:5000), then `make train`: Isolation Forest and XGBoost, each registered; the `production` alias moves only if validation PR-AUC improves. About 30 s. |
+| Evaluate | `make eval`: scores rules + production models on the test period and rewrites the metrics block in `EVALUATION.md` (`--skip-loso` skips the leave-one-scenario-out refits). About 15 s. |
 | Count logs without a DB | `.venv/bin/python -m threatloom.ingestion.cloudtrail_loader <path> --dry-run` |
 | Stop (keep data) | `make down` |
 | Logs | `make logs` |

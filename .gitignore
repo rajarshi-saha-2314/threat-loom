@@ -33,6 +33,7 @@ data/labels/*
 
 # ---- ML artefacts / model binaries
 mlruns/
+mlflow.db
 mlartifacts/
 models/
 *.pkl

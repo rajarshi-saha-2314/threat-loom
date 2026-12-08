@@ -13,11 +13,11 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 |---|---|---|---|
 | R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | ⬜ | |
 | R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
-| R3 | Unsupervised anomaly model (Isolation Forest) | ⬜ | |
-| R4 | Supervised anomaly model (XGBoost) | ⬜ | |
+| R3 | Unsupervised anomaly model (Isolation Forest) | ✅ | `src/threatloom/ml/train_unsupervised.py` (300 trees, trained without labels), registered as `threatloom-isoforest`, saved with skops (no pickle). Test PR-AUC 0.244, recall 0.84 at 2.75 FP/day; the only model that catches 100% of recon bursts, including when they were never labelled. See [metrics](#anomaly-detection-metrics). |
+| R4 | Supervised anomaly model (XGBoost) | ✅ | `src/threatloom/ml/train_supervised.py` (class-weighted, early stopping on validation PR-AUC), registered as `threatloom-xgboost`. Test PR-AUC 0.904, P@100 = 1.00; drops sharply on attack types it never saw (leave-one-scenario-out). Labels from attack injection ([data/labels/README.md](data/labels/README.md)). |
 | R5 | Engineered per-identity features | ✅ | 18 features per 1-hour identity window: volume, diversity, error/AccessDenied ratios, write and off-hours ratios, MITRE-mapped sensitive APIs, and *first-seen* behaviour (new actions, regions, IPs, user agents vs. the identity's own history, computed backwards only). `src/threatloom/ml/features.py`, `tests/unit/test_features.py`, `notebooks/02_feature_engineering.ipynb`. Dataset: 55,924 windows, 1,066 labelled attacks by injection ([data/labels/README.md](data/labels/README.md)). |
-| R6 | Evaluated via precision@k and PR-AUC | ⬜ | |
-| R7 | MLOps pipeline with MLflow model registry | ⬜ | |
+| R6 | Evaluated via precision@k and PR-AUC | ✅ | `src/threatloom/ml/evaluate.py` (`make eval`): P@10/50/100, PR-AUC, recall and FP/day at a validation-chosen threshold, per-scenario recall, leave-one-scenario-out. Chronological split, test period never used for selection. `tests/unit/test_evaluate.py`, `notebooks/03_model_comparison.ipynb`. |
+| R7 | MLOps pipeline with MLflow model registry | 🟡 | MLflow server (Postgres backend) in `docker-compose.yml`; every run logs params, metrics, features and git commit; `ml/registry.py` registers each model and moves the `production` alias only if validation PR-AUC improves (demonstrated: v2 of both models registered, not promoted). Serving loads `models:/<name>@production`. **Pending:** scheduled weekly retrain job (Phase 8). |
 | R8 | Drift monitoring | ⬜ | |
 | R9 | Automated vulnerability management: CVSS, EPSS, CISA KEV, code reachability | ⬜ | |
 | R10 | Least-privilege IAM policies from actual CloudTrail usage | ⬜ | |
@@ -49,7 +49,66 @@ Measured on 2026-12-08 with `make ingest` (`data/raw/flaws_cloudtrail_logs.tar`,
 Finding: the published dataset counts each duplicated event twice, so a naive count
 overstates activity by 58%. The unique `event_id` constraint makes this harmless.
 
-## Anomaly detection metrics *(Phase 3)*
+## Anomaly detection metrics
+
+<!-- anomaly-metrics:start -->
+Test period: 2020-04-08 to 2020-10-07 (8,389 identity-hours, 189 injected-attack windows).
+Threshold for FP/day and recall chosen on validation at 80% recall.
+
+| Model | P@10 | P@50 | P@100 | PR-AUC | Recall @thr | FP/day @thr |
+|---|---|---|---|---|---|---|
+| Rule baseline | 0.20 | 0.12 | 0.14 | 0.362 | 0.79 | 0.92 |
+| Isolation Forest | 0.20 | 0.24 | 0.22 | 0.244 | 0.84 | 2.75 |
+| XGBoost | 1.00 | 1.00 | 1.00 | 0.904 | 0.71 | 0.01 |
+
+Recall per scenario at each model's validation threshold:
+
+| Scenario | Test windows | Rule baseline | Isolation Forest | XGBoost | XGBoost, scenario unseen |
+|---|---|---|---|---|---|
+| credential_access_low_and_slow | 17 | 0.76 | 0.24 | 0.12 | 0.00 |
+| cryptomining | 29 | 0.90 | 0.90 | 0.86 | 0.79 |
+| defense_evasion | 11 | 1.00 | 0.91 | 0.82 | 0.82 |
+| persistence_backdoor_user | 51 | 0.82 | 0.94 | 0.86 | 0.37 |
+| privilege_escalation | 29 | 0.86 | 0.83 | 0.66 | 0.69 |
+| recon_burst | 41 | 0.51 | 1.00 | 0.66 | 0.02 |
+| s3_exfiltration | 11 | 1.00 | 0.55 | 0.82 | 0.73 |
+<!-- anomaly-metrics:end -->
+
+Measured 2026-12-08: `make train && make eval`, dataset seed 42, 800 injected attacks.
+
+**How to read these numbers**
+
+* **XGBoost looks near-perfect on attacks it has seen.** Its top 100 alerts are all real
+  attacks, at about 1 false positive every six months. That reflects how the labels were made:
+  the injected scenarios have consistent shapes (bursts of distinct actions, sensitive APIs,
+  new regions), and a supervised model learns those shapes. Read it as an upper bound, not
+  as expected real-world performance.
+* **It does not generalise to unseen attack types.** In the leave-one-scenario-out column,
+  XGBoost was retrained without any labels for the scenario being tested. Recall then falls
+  to 0.02 on recon bursts, 0.37 on backdoor-user persistence and 0.00 on low-and-slow
+  credential access. A supervised detector only finds what it has been taught.
+* **Isolation Forest is weak at ranking but has wide coverage.** Its PR-AUC (0.244) is lower
+  than the rules (0.362), because the real CTF traffic is full of unusual-but-unlabelled
+  windows that it also flags. That is the price of needing no labels. It catches 100% of
+  recon bursts and 94% of backdoor-user windows at 2.75 FP/day, exactly where XGBoost-unseen
+  fails.
+* **The rule baseline is competitive on recall (0.79) but ranks poorly** (P@10 = 0.20). Real
+  CTF windows with mass `RunInstances` and permission probing score as high as injected
+  attacks. It is the only detector that catches most low-and-slow secret reads (0.76),
+  thanks to the `sensitive_api` rule.
+* **XGBoost recall at its threshold is below target (0.71 vs 0.80).** Validation separation
+  was almost perfect, so the 80%-recall threshold landed at 0.995. Slightly different
+  attacks in the test period then fall just below it, which shows that thresholds tuned on a
+  small validation set are brittle. Validation PR-AUC was 0.99 against 0.90 on test.
+
+**Design decision this drives:** the detection agent (Phase 4) will not trust one model. It
+raises a finding when XGBoost *or* Isolation Forest exceeds its validation threshold, and
+records which detectors and rules fired, so the unsupervised model covers novel behaviour and
+XGBoost provides a precise, well-ranked top of the queue.
+
+**Limitations:** labels are synthetic, and real CTF probing is labelled 0. Test-period
+positives are few (11–51 windows per scenario), so per-scenario recalls carry roughly
+±0.1–0.15 sampling error.
 
 ## RAG evaluation (RAGAS) *(Phase 8)*
 
