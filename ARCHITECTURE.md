@@ -46,6 +46,11 @@ All routes live under `/api` (OpenAPI at `/api/docs`).
 | `GET /events`, `/identities/{arn}/timeline`, `/identities/{arn}/score` | viewer | the detection agent's tools, exposed directly |
 | `POST /identities/{arn}/investigate` | analyst | agent summary of an identity's risk over a period |
 | `GET /models`, `POST /detections/run`, `POST /detections/reload` | viewer / admin | production model versions and thresholds; run detection (≤ 31 days) |
+| `GET /vulnerabilities`, `/vulnerabilities/{id}`, `/scans/targets` | viewer | exposure agent output, ranked by risk, with every score input |
+| `POST /scans/{name}` | analyst | scan one *configured* target now (never a free path or image) |
+| `POST /findings/{id}/remediation` | analyst | draft a GitHub issue for a vulnerability finding → pending approval |
+| `GET /approvals`, `/approvals/{id}` | viewer | the approval queue, with the exact payload that would run |
+| `POST /approvals/{id}/approve`, `/reject` | admin | approve (executes once) or reject; audited |
 | `POST /ingest` | service key | raw CloudTrail records from the S3-triggered Lambda |
 | `GET /health`, `/health/ready` | none | liveness; readiness (DB) |
 
@@ -79,6 +84,50 @@ flowchart LR
   chat uses Claude Haiku 5.5 through the Anthropic SDK's Bedrock client (AWS credential
   chain, no API keys); embeddings use Titan Text Embeddings V2. Every chat answer is cached in
   `llm_cache` by a hash of model + prompts, so repeated questions cost nothing.
+
+## Exposure agent (Phase 5)
+
+```mermaid
+flowchart LR
+    T[SCAN_TARGETS<br/>repos and images] --> SC[scanners.py<br/>pip-audit on uv.lock / requirements<br/>Trivy for images]
+    SC --> EN[enrichment.py]
+    EN <-->|7-day / 1-day TTL| C[(enrichment_cache)]
+    EN -.-> OSV[OSV.dev<br/>aliases, vectors] & NVD[NVD 2.0<br/>CVSS] & EPSS[FIRST EPSS] & KEV[CISA KEV]
+    T --> R[reachability.py<br/>AST import scan<br/>.py + .ipynb]
+    EN --> P[prioritizer.py<br/>risk 0-100, P1-P4]
+    R --> P
+    P --> V[(vulnerabilities)]
+    P -->|"P1-P3 with a fix, or KEV"| F[(findings)]
+    F -->|analyst: request remediation| AG[guardrails/approval.py]
+    AG -->|admin approves| GH[integrations/github_issues.py]
+    AG --> AU[(audit_log)]
+```
+
+**Risk formula** (`agents/exposure/prioritizer.py`):
+
+```
+risk = 40 × CVSS/10            how bad if exploited        (missing CVSS → 5.0, flagged)
+     + 25 × EPSS percentile    how likely to be exploited in the next 30 days
+     + 20 × KEV                known exploited in the wild (CISA)
+     + 15 × reachability       imported 1.0 | unknown 0.5 | test_only 0.3 | not_imported 0
+P1: risk ≥ 70, or in KEV and reachable  ·  P2: ≥ 50  ·  P3: ≥ 30  ·  P4: rest
+```
+
+Severity alone is what drowns teams in CVEs, so CVSS gets less than half the weight;
+exploitation evidence (EPSS + KEV = 45) decides most of the order, and reachability separates
+code the app really runs from packages it merely installs. Ties break on EPSS, then CVSS,
+then id. Every input and each term's contribution are stored in `risk_factors`, so any rank
+can be explained. "Not imported" lowers a vulnerability, it never hides it: a transitive
+dependency can still be reached through another library.
+
+* **Deduplication.** pip-audit can report one CVE under several advisory ids (PYSEC, GHSA);
+  OSV aliases fold them into one row keyed by CVE.
+* **CVSS source order.** NVD → the scanner's own score (Trivy) → an OSV vector scored locally
+  with the `cvss` library. The source is stored.
+* **Cost of a scan.** NVD's public limit is 5 requests / 30 s, so first-time enrichment of
+  *n* new CVEs takes about 6·*n* s; afterwards everything comes from `enrichment_cache`.
+* **Remediation is a request, not an action.** The agent drafts the exact issue; it is
+  created only when an admin approves it (see [SECURITY.md](SECURITY.md)).
 
 ## Agent graph *(planned, Phase 7)*
 

@@ -78,16 +78,23 @@ eval: ## Score baseline vs production models on the test period; updates EVALUAT
 	$(PY) -m threatloom.ml.evaluate
 
 # ---------------------------------------------------------------- local stack
-.PHONY: up
+.PHONY: detect
 detect: ## Score identity-hours with the production models and raise findings (SINCE/UNTIL = YYYY-MM-DD)
 	$(PY) -m threatloom.jobs.detect $(if $(SINCE),--since $(SINCE)) $(if $(UNTIL),--until $(UNTIL))
 
+.PHONY: scan
+scan: ## Exposure agent: scan SCAN_TARGETS (TARGETS="a b" to pick some)
+	$(PY) -m threatloom.jobs.nightly_scan $(TARGETS)
+
+.PHONY: api
 api: ## Run the API on the host with auto-reload (http://localhost:8000/api/docs)
 	$(PY) -m uvicorn threatloom.api.main:app --reload --port 8000
 
+.PHONY: create-admin
 create-admin: ## Create an admin user (EMAIL=...; prompts for the password)
 	$(PY) -m threatloom.api.cli create-user $(EMAIL) --role admin
 
+.PHONY: up
 up: ## Build and start db, mlflow, api, ui (needs Docker and .env)
 	$(COMPOSE) up -d --build
 

@@ -3,7 +3,7 @@
 Tables are added phase by phase, each with its own Alembic migration, so the schema only
 contains what is actually used. Phase 1: `events` (normalised CloudTrail API calls).
 Phase 4: `users`, `identity_windows` (model scores per identity-hour), `findings`,
-`audit_log` and `llm_cache`.
+`audit_log` and `llm_cache`. Phase 5: `vulnerabilities`, `approvals`, `enrichment_cache`.
 """
 
 from datetime import datetime
@@ -98,6 +98,9 @@ class Event(Base):
 ROLES = ("viewer", "analyst", "admin")
 SEVERITIES = ("low", "medium", "high", "critical")
 FINDING_STATUSES = ("open", "acknowledged", "dismissed", "resolved")
+PRIORITIES = ("P1", "P2", "P3", "P4")
+REACHABILITY = ("imported", "test_only", "not_imported", "unknown")
+APPROVAL_STATUSES = ("pending", "rejected", "executed", "failed")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -199,3 +202,78 @@ class LlmCache(Base):
     response: Mapped[dict[str, Any]]
     hits: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Vulnerability(Base):
+    """One vulnerable package version in one scan target, enriched and prioritised."""
+
+    __tablename__ = "vulnerabilities"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    target: Mapped[str]  # scan target name, e.g. "deal-drift" or "image:threatloom-api"
+    ecosystem: Mapped[str]  # PyPI, debian, ...
+    package: Mapped[str]
+    installed_version: Mapped[str]
+    vuln_id: Mapped[str]  # canonical id: the CVE when there is one, else GHSA/PYSEC/...
+    aliases: Mapped[list[Any]]
+    summary: Mapped[str | None]
+    fixed_versions: Mapped[list[Any]]
+    cvss_score: Mapped[float | None] = mapped_column(Float)
+    cvss_vector: Mapped[str | None]
+    cvss_source: Mapped[str | None]  # nvd | osv | trivy
+    epss: Mapped[float | None] = mapped_column(Float)
+    epss_percentile: Mapped[float | None] = mapped_column(Float)
+    kev: Mapped[bool] = mapped_column(default=False)
+    kev_due_date: Mapped[str | None]
+    reachability: Mapped[str]
+    reachable_files: Mapped[list[Any]]
+    risk_score: Mapped[float] = mapped_column(Float)
+    priority: Mapped[str]
+    risk_factors: Mapped[dict[str, Any]]  # the formula's inputs and contributions
+    scanners: Mapped[list[Any]]
+    first_seen: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_seen: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("target", "package", "installed_version", "vuln_id"),
+        CheckConstraint(_in("priority", PRIORITIES), name="priority"),
+        CheckConstraint(_in("reachability", REACHABILITY), name="reachability"),
+        Index(None, "target", "risk_score"),
+    )
+
+
+class Approval(Base):
+    """Human-in-the-loop gate (R14): every remediation is a request that a human must approve
+    before anything is executed. Executed or rejected requests are immutable."""
+
+    __tablename__ = "approvals"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    action: Mapped[str]  # github_issue.create | iam_policy.recommend ...
+    target_type: Mapped[str]
+    target_id: Mapped[str]
+    payload: Mapped[dict[str, Any]]  # exactly what will be executed (shown to the approver)
+    status: Mapped[str] = mapped_column(default="pending")
+    requested_by: Mapped[str]
+    requested_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    decided_by: Mapped[str | None]
+    decided_at: Mapped[datetime | None]
+    decision_note: Mapped[str | None]
+    result: Mapped[dict[str, Any] | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("status", APPROVAL_STATUSES), name="status"),
+        Index(None, "status"),
+        Index(None, "target_type", "target_id"),
+    )
+
+
+class EnrichmentCache(Base):
+    """Cached responses from NVD, EPSS, CISA KEV and OSV (public APIs with rate limits)."""
+
+    __tablename__ = "enrichment_cache"
+
+    source: Mapped[str] = mapped_column(primary_key=True)  # nvd | epss | kev | osv
+    key: Mapped[str] = mapped_column(primary_key=True)
+    data: Mapped[dict[str, Any]]
+    fetched_at: Mapped[datetime] = mapped_column(server_default=func.now())

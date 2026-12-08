@@ -11,7 +11,7 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 
 | # | Claim | Status | Evidence (file / test) |
 |---|---|---|---|
-| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | 🟡 | Detection agent with its own tools (`agents/detection/tools.py`: `query_events`, `get_timeline`, `score_identity`) and LLM explanations (`agents/detection/agent.py`); tests `tests/integration/test_detection_api.py`. **Pending:** exposure and access agents (Phases 5–6), LangGraph supervisor (Phase 7). |
+| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | 🟡 | Detection agent with its own tools (`agents/detection/tools.py`: `query_events`, `get_timeline`, `score_identity`) and LLM explanations (`agents/detection/agent.py`); tests `tests/integration/test_detection_api.py`. Exposure agent (`agents/exposure/agent.py`: scan → enrich → reachability → rank, Phase 5). **Pending:** access agent (Phase 6), LangGraph supervisor (Phase 7). |
 | R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
 | R3 | Unsupervised anomaly model (Isolation Forest) | ✅ | `src/threatloom/ml/train_unsupervised.py` (300 trees, trained without labels), registered as `threatloom-isoforest`, saved with skops (no pickle). Test PR-AUC 0.244, recall 0.84 at 2.75 FP/day; the only model that catches 100% of recon bursts, including when they were never labelled. Scores stored per identity-window in `identity_windows` by `jobs/detect.py` (8,374 real windows scored, see [Detection on real traffic](#detection-on-real-flawscloud-traffic)). |
 | R4 | Supervised anomaly model (XGBoost) | ✅ | `src/threatloom/ml/train_supervised.py` (class-weighted, early stopping on validation PR-AUC), registered as `threatloom-xgboost`. Test PR-AUC 0.904, P@100 = 1.00; drops sharply on attack types it never saw (leave-one-scenario-out). Labels from attack injection ([data/labels/README.md](data/labels/README.md)). |
@@ -19,16 +19,16 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | R6 | Evaluated via precision@k and PR-AUC | ✅ | `src/threatloom/ml/evaluate.py` (`make eval`): P@10/50/100, PR-AUC, recall and FP/day at a validation-chosen threshold, per-scenario recall, leave-one-scenario-out. Chronological split, test period never used for selection. `tests/unit/test_evaluate.py`, `notebooks/03_model_comparison.ipynb`. |
 | R7 | MLOps pipeline with MLflow model registry | 🟡 | MLflow server (Postgres backend) in `docker-compose.yml`; every run logs params, metrics (incl. the serving threshold), features and git commit; `ml/registry.py` registers each model and moves the `production` alias only if validation PR-AUC improves (demonstrated: v2 of both models registered, not promoted; `tests/unit/test_registry.py`). The API loads `models:/<name>@production` (`GET /api/models`, `POST /api/detections/run`, `api/routes/detections.py`). **Pending:** scheduled weekly retrain job (Phase 8). |
 | R8 | Drift monitoring | ⬜ | |
-| R9 | Automated vulnerability management: CVSS, EPSS, CISA KEV, code reachability | ⬜ | |
+| R9 | Automated vulnerability management: CVSS, EPSS, CISA KEV, code reachability | ✅ | `agents/exposure/`: pip-audit (uv.lock / requirements) and Trivy (images) → OSV aliases + NVD CVSS + FIRST EPSS + CISA KEV, cached in Postgres → AST import reachability (`.py` and notebooks) → documented risk formula (`prioritizer.py`, [ARCHITECTURE](ARCHITECTURE.md#exposure-agent-phase-5)) → ranked `vulnerabilities` + actionable findings. Run on 4 of my repos and the ThreatLoom API image: 297 vulnerabilities ranked, see [Exposure agent on real repositories](#exposure-agent-on-real-repositories). Tests: `tests/unit/test_exposure.py` (parsers, CVSS vectors, enrichment + cache, reachability, ranking edge cases), `tests/integration/test_exposure_api.py`. |
 | R10 | Least-privilege IAM policies from actual CloudTrail usage | ⬜ | |
 | R11 | RAG chatbot (Bedrock embeddings, pgvector hybrid search) over MITRE ATT&CK and runbooks | ⬜ | |
 | R12 | Evaluated with RAGAS | ⬜ | |
 | R13 | Hardened against prompt injection | ⬜ | |
-| R14 | Human-in-the-loop approval | ⬜ | |
+| R14 | Human-in-the-loop approval | ✅ | `guardrails/approval.py`: agents and routes can only *request* a remediation; the stored payload runs only on `POST /api/approvals/{id}/approve` (admin), once (row lock, final states), optional four-eyes rule, every step in `audit_log`. GitHub issues (`integrations/github_issues.py`) are created only by the approved executor. Tests: `test_issue_is_created_only_after_approval`, `test_rejection_and_failures`. Demonstrated on a real fetch-wise finding (dry run: no GitHub token configured). IAM policy approvals follow in Phase 6. |
 | R15 | JWT-secured RESTful APIs via FastAPI and SQLAlchemy | ✅ | `src/threatloom/api/`: OAuth2 password login issuing HS256 JWTs (`security.py`), argon2id password hashes, role guards viewer < analyst < admin (`deps.py`), admin-only user creation, service-key auth for `/api/ingest`; routes for findings, identities, events, detections, models; OpenAPI at `/api/docs`. Async SQLAlchemy repositories in `db/repositories/`. Tests: `tests/integration/test_auth_api.py` (forged, expired, `alg=none` and deactivated-user tokens rejected), `test_detection_api.py`, `test_ingest_api.py`, `tests/unit/test_security.py`. |
 | R16 | Deployed on AWS (EC2, Lambda, S3, EventBridge, Secrets Manager) via Terraform and Docker | ⬜ | |
 | R17 | GitHub Actions CI/CD via OIDC | ⬜ | `ci.yml` exists (lint, types, tests); OIDC deploy not yet |
-| R18 | pytest unit/integration tests | 🟡 | 100 tests (`tests/unit`, `tests/integration` with a throwaway pgvector Postgres via testcontainers), 80% branch coverage, run in CI with the coverage report uploaded. **Pending:** `tests/smoke` against the deployed URL (Phase 10). |
+| R18 | pytest unit/integration tests | 🟡 | 121 tests (`tests/unit`, `tests/integration` with a throwaway pgvector Postgres via testcontainers), 81% branch coverage, run in CI with the coverage report uploaded. **Pending:** `tests/smoke` against the deployed URL (Phase 10). |
 | R19 | Automated security scans (Trivy, pip-audit) in CI | ⬜ | |
 | R20 | Pandas, NumPy, PostgreSQL, pgvector, Docker, Terraform, GitHub Actions | ⬜ | |
 
@@ -128,6 +128,60 @@ finding is an anonymous principal calling high-impact S3 APIs with an error spik
 enumeration burst (both detectors fired; top SHAP features: `write_ratio`, `n_sensitive`,
 `n_distinct_ips`). This background is CTF traffic, so many "false positives" are in fact
 real probing that the labels count as normal.
+
+## Exposure agent on real repositories
+
+`make scan` on 2026-12-08 over four of my own Python repositories (pinned dependencies only;
+nothing installed or executed) and ThreatLoom's own API container image (Trivy 0.67.2).
+
+| Target | Packages | Vulnerabilities | P1 | P2 | P3 | P4 | Reachability | Queued as findings |
+|---|---|---|---|---|---|---|---|---|
+| fetch-wise (requirements.txt) | 7 | 4 | 0 | 1 | 2 | 1 | 4 imported | 3 |
+| deal-drift (requirements.txt) | 80 | 50 | 0 | 5 | 45 | 0 | 50 not imported | 50 |
+| ThreatLoom (uv.lock) | 107 | 0 | | | | | | 0 |
+| case-lens (backend uv.lock) | 70 | 0 | | | | | | 0 |
+| `threatloom-api` image (Debian 13 + Python) | 123 | 243 | 1 | 20 | 186 | 36 | 243 unknown (OS packages) | 45 (only 48 of 243 have a fix) |
+
+No vulnerability in any target was in CISA KEV, so the KEV override was not exercised on real
+data (it is covered by `test_kev_and_reachable_beats_critical_cvss_that_is_not_imported`).
+
+**Ranked example: reachability changes the order.** Top of each Python target:
+
+| Rank | Target | CVE | Package | CVSS | EPSS pct | Reachability | Risk = CVSS + EPSS + KEV + reach | Priority |
+|---|---|---|---|---|---|---|---|---|
+| 1 | fetch-wise | CVE-2026-68770 | sentence-transformers 3.3.1 (fix 5.6.0) | 9.3 | 0.53 | imported (`src/agent.py`, `src/guardrails.py`) | 37.2 + 13.1 + 0 + 15 = **65.3** | P2 |
+| 2 | deal-drift | CVE-2026-112403 | pillow 12.3.0 (fix 13.0.0) | 9.2 | 0.78 | not imported | 36.8 + 19.6 + 0 + 0 = **56.4** | P2 |
+| … | deal-drift | CVE-2026-96639 | pillow 12.3.0 | **9.8** | 0.55 | not imported | 39.2 + 13.6 + 0 + 0 = **52.8** | P2 |
+
+The sentence-transformers CVE (a `trust_remote_code=False` bypass that runs code from a model
+directory) outranks a CVSS 9.8 in deal-drift because fetch-wise really imports the package in
+its agent code, while deal-drift only installs pillow as a matplotlib dependency (verified by
+hand: deal-drift's 21 Python files import `bs4`, never `PIL`, `urllib3`, `certifi` or
+`soupsieve`). A CVSS-only ranking would put the never-imported pillow CVE (9.8) first.
+
+**What the image scan taught us (honest).** The base image carries 243 OS CVEs, 195 of
+them with no fixed Debian package (e.g. the single P1, CVE-2005-2541 in `tar`: CVSS 10, but a
+20-year-old "by design" behaviour Debian will not change). Queueing all of them created 207
+findings, which is the alert fatigue ThreatLoom exists to prevent. Policy since: every
+vulnerability stays ranked under `/api/vulnerabilities`, but only *actionable* ones (a fix
+exists, or KEV) become findings: 207 → 45. The top actionable item is CVE-2026-124709 in
+OpenSSL 3.5.9 (fix 3.5.10 in Debian), i.e. *rebuild the image on a fresh base*. OS packages
+also have no import-level reachability (`unknown`, weighted 0.5); a call-graph or runtime
+signal would be needed to do better.
+
+**Cost and speed.** First run: 153 CVEs looked up on NVD at the public rate limit (6 s each),
+5 min 46 s for the four repositories; re-scans of the same targets made 0 network calls and
+finished in seconds (`enrichment_cache`: 153 NVD, 153 EPSS, 54 OSV entries, 1 KEV feed). One
+run hit a transient DNS failure mid-way, which crashed the job; enrichment now retries
+transient errors (3 attempts with backoff) and the nightly job reports a failed target and
+carries on (`test_one_failing_target_does_not_stop_the_others`).
+
+**Remediation, end to end (R14).** On the fetch-wise finding above: `POST
+/api/findings/570/remediation` drafted the issue *"[security] CVE-2026-68770: upgrade
+sentence-transformers 3.3.1"* (status `pending`, nothing executed); `POST
+/api/approvals/1/approve` ran it once; `audit_log` holds `approval.requested` →
+`approval.approved` → `approval.executed`. With no `GITHUB_TOKEN` configured the executor
+returned a dry run instead of opening the issue.
 
 ## RAG evaluation (RAGAS) *(Phase 8)*
 

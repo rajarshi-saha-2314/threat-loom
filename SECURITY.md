@@ -55,6 +55,22 @@ CloudTrail logs are **untrusted input**: request parameters, user agents and eve
 | Untraceable triage decisions | Every status change, explanation and user creation goes to the append-only `audit_log` | `db/repositories/audit.py` (no update/delete methods) |
 | Expensive admin operations used as a denial of service | Detection over the API is admin-only and limited to 31 days per call | `routes/detections.py`; `test_admin_runs_detection_through_the_api_with_production_models` |
 
+## Controls in place (Phase 5: exposure agent, approvals)
+
+| Risk | Control | Where / test |
+|---|---|---|
+| An agent (or a prompt-injected LLM) takes a remediation action on its own | Agents and routes can only *request* an action. The request stores the exact payload; only `POST /approvals/{id}/approve` (admin) runs it, through executors registered at start-up (today only `github_issue.create`) | `guardrails/approval.py`; `test_issue_is_created_only_after_approval` |
+| An approved action runs twice (double click, two approvers, retry) | Row lock (`SELECT … FOR UPDATE`) on decision; executed, rejected and failed requests are final; duplicate pending/executed requests for the same target are refused (409) | `ApprovalGate.decide`; same test, `test_rejection_and_failures` |
+| A single person requests and approves their own change | Optional four-eyes rule (`APPROVAL_FOUR_EYES=true`): the approver must differ from the requester (a requester may still withdraw). Off by default for the single-user demo, every decision audited either way | `test_rejection_and_failures` |
+| Approver approves something different from what runs | The approval holds the full issue (repo, title, body, labels) and the executor receives exactly that object | `test_issue_is_created_only_after_approval` asserts equality |
+| Untraceable remediation | `approval.requested`, `.approved`/`.rejected`, `.executed`/`.failed` written to the append-only `audit_log` with the result | asserted in the approval test |
+| Over-privileged GitHub credential | Fine-grained token, *Issues: read/write* on the target repositories only, from Secrets Manager in production; without a token the executor is a dry run. Repository names are validated against `owner/name` | `integrations/github_issues.py` |
+| API abused to read arbitrary directories or pull arbitrary images | Scans only accept the *name* of a target from `SCAN_TARGETS`; scanning is analyst-only | `routes/exposure.py`; `test_scan_ranks_vulnerabilities` (unknown target → 404, viewer → 403) |
+| Malicious code in a scanned repository | Scanners never install or execute the target: pip-audit runs `--no-deps --disable-pip` over a pinned requirements export, reachability is a static AST parse (`ast.parse`, no imports) | `scanners.py`, `reachability.py` |
+| Shell injection through scanner arguments | Fixed argument lists, `subprocess.run` without a shell, 15-minute timeout | `scanners._run` |
+| Scanner image swapped upstream | Trivy container pinned by tag **and** sha256 digest | `scanners.TRIVY_IMAGE` |
+| Hammering or being blocked by public vulnerability APIs | NVD calls spaced 6 s (0.6 s with a key), EPSS batched 100 per call, KEV fetched once; all responses cached in Postgres with TTLs | `enrichment.py`; `test_enricher_combines_sources_and_caches` (second run makes zero calls) |
+
 ## Threat model *(planned, Phase 7 and Phase 11)*
 
 Planned topics: prompt injection (direct and indirect, via retrieved chunks), secret and

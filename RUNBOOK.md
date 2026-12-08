@@ -28,6 +28,9 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | Raise findings | `make detect SINCE=2020-04-08 UNTIL=2020-10-08` (default: yesterday). Idempotent; analyst status changes survive re-runs. The flaws.cloud test period needs ~2.3 GB RAM because it loads each active identity's full history; daily runs on a normal account are far smaller |
 | Pick up a newly promoted model | `POST /api/detections/reload` (admin) or restart the API |
 | Turn on Bedrock | `LLM_PROVIDER=bedrock` (needs AWS credentials with `bedrock:InvokeModel` and model access in the Bedrock console). Every answer is cached in `llm_cache`; `SELECT count(*), sum(hits) FROM llm_cache;` shows calls saved |
+| Scan dependencies (exposure agent) | Set `SCAN_TARGETS` in `.env` (JSON: name → `path` or `image`, optional `github_repo`), then `make scan` (all) or `make scan TARGETS="deal-drift"`. First run enriches every new CVE from NVD at ~6 s each; re-runs hit `enrichment_cache`. `NVD_API_KEY` makes it 10× faster |
+| Ranked vulnerabilities | `GET /api/vulnerabilities?target=deal-drift&priority=P1`, or `SELECT priority, risk_score, vuln_id, package FROM vulnerabilities ORDER BY risk_score DESC;` |
+| Open a GitHub issue for a finding | analyst: `POST /api/findings/{id}/remediation` → admin: `GET /api/approvals?status=pending`, then `POST /api/approvals/{id}/approve`. Without `GITHUB_TOKEN` the result is a dry run |
 | Count logs without a DB | `.venv/bin/python -m threatloom.ingestion.cloudtrail_loader <path> --dry-run` |
 | Stop (keep data) | `make down` |
 | Logs | `make logs` |
@@ -43,6 +46,8 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | `mlflow` database missing after changing init SQL | Init scripts only run on an empty volume. Run `docker compose down -v` (wipes data). |
 | Shell scripts fail in containers with `\r: command not found` | CRLF line endings. `.gitattributes` forces LF; re-checkout the file. |
 | `docker pull` fails with `EOF` or `tls: protocol version not supported` | Transient network/mirror failure to ghcr.io or mirror.gcr.io. Retry; it usually succeeds on the second attempt. |
+| Scan fails with `no uv.lock or requirements*.txt found` | The target has no pinned dependency file. Add a lockfile, or scan its container image instead. |
+| Scan very slow the first time | NVD public rate limit (5 requests / 30 s). Set `NVD_API_KEY`, or wait: results are cached for 7 days. |
 | Everything is very slow under WSL | The repo is on `/mnt/c`. Clone it into the WSL filesystem (`~/threat-loom`). |
 
 ## Production *(planned, Phase 10)*

@@ -27,6 +27,8 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "python-multipart>=0.0.34",
     "email-validator>=2.4.0",
+    "pip-audit>=2.10.1",
+    "cvss>=3.6",
 ]
 
 [dependency-groups]
@@ -99,7 +101,7 @@ disallow_untyped_defs = false
 # Third-party libraries without bundled type information. Stub packages (boto3-stubs,
 # pandas-stubs) would be extra dependencies; our own code stays strictly typed.
 [[tool.mypy.overrides]]
-module = ["boto3", "boto3.*", "botocore.*", "pandas", "pandas.*", "sklearn.*", "pyarrow", "pyarrow.*"]
+module = ["boto3", "boto3.*", "botocore.*", "pandas", "pandas.*", "sklearn.*", "pyarrow", "pyarrow.*", "cvss", "cvss.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
