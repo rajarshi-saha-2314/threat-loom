@@ -18,9 +18,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
+      # This repository uses Git's SHA-256 object format, which actions/checkout cannot
+      # fetch (it initialises a SHA-1 repository). Shallow-fetch the commit ourselves; the
+      # token is used only for this fetch and never written to .git/config.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "$REPO_URL"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='checked out %H %s'
 
       - uses: astral-sh/setup-uv@v6
         with:
