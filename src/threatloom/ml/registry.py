@@ -8,6 +8,7 @@ The API and jobs load `models:/<name>@production`.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -87,3 +88,35 @@ def load_production_scorer(model_name: str) -> Callable[[pd.DataFrame], np.ndarr
         return lambda df: -iso.score_samples(df[FEATURE_COLUMNS].to_numpy(dtype=float))
     xgb = mlflow.xgboost.load_model(uri)
     return lambda df: xgb.predict_proba(df[FEATURE_COLUMNS].to_numpy(dtype=float))[:, 1]
+
+
+@dataclass(frozen=True)
+class ProductionModel:
+    """A production model with what serving needs: its version and alert threshold."""
+
+    name: str
+    version: str
+    threshold: float
+    model: Any  # IsolationForest or XGBClassifier
+
+
+def load_production_model(model_name: str) -> ProductionModel:
+    """Load `models:/<name>@production` plus the validation threshold logged by its run."""
+    import mlflow
+    import mlflow.sklearn
+    import mlflow.xgboost
+    from mlflow import MlflowClient
+
+    from threatloom.ml.mlflow_utils import configure_mlflow
+
+    configure_mlflow()
+    client = MlflowClient()
+    mv = client.get_model_version_by_alias(model_name, PRODUCTION_ALIAS)
+    if mv.run_id is None:
+        raise RuntimeError(f"{model_name} v{mv.version} has no training run")
+    threshold = client.get_run(mv.run_id).data.metrics.get("val_threshold")
+    if threshold is None:
+        raise RuntimeError(f"{model_name} v{mv.version} has no val_threshold metric; retrain it")
+    uri = f"models:/{model_name}/{mv.version}"  # pin the version we read the threshold for
+    flavor = mlflow.sklearn if "isoforest" in model_name else mlflow.xgboost
+    return ProductionModel(model_name, str(mv.version), float(threshold), flavor.load_model(uri))

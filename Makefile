@@ -9,7 +9,7 @@ SHELL := bash
 PY := .venv/bin/python
 COMPOSE := docker compose
 
-.PHONY: help
+.PHONY: detect api create-admin help
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
@@ -79,6 +79,15 @@ eval: ## Score baseline vs production models on the test period; updates EVALUAT
 
 # ---------------------------------------------------------------- local stack
 .PHONY: up
+detect: ## Score identity-hours with the production models and raise findings (SINCE/UNTIL = YYYY-MM-DD)
+	$(PY) -m threatloom.jobs.detect $(if $(SINCE),--since $(SINCE)) $(if $(UNTIL),--until $(UNTIL))
+
+api: ## Run the API on the host with auto-reload (http://localhost:8000/api/docs)
+	$(PY) -m uvicorn threatloom.api.main:app --reload --port 8000
+
+create-admin: ## Create an admin user (EMAIL=...; prompts for the password)
+	$(PY) -m threatloom.api.cli create-user $(EMAIL) --role admin
+
 up: ## Build and start db, mlflow, api, ui (needs Docker and .env)
 	$(COMPOSE) up -d --build
 

@@ -22,6 +22,11 @@ dependencies = [
     "mlflow-skinny==3.18.0",
     "xgboost-cpu>=3.4,<4",
     "skops>=0.16.0",
+    "anthropic[bedrock]>=2.18.0",
+    "pyjwt>=2.15.1",
+    "argon2-cffi>=25.1.0",
+    "python-multipart>=0.0.34",
+    "email-validator>=2.4.0",
 ]
 
 [dependency-groups]
@@ -76,7 +81,7 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]   # assert is how pytest works
+"tests/**" = ["S101", "S105", "S106"]   # asserts; fixed test credentials are not secrets
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]

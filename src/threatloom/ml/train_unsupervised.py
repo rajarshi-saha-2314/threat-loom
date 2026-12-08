@@ -84,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
                 "test_precision_at_50": metrics.precision_at_50,
                 "test_precision_at_100": metrics.precision_at_100,
                 "test_fp_per_day": metrics.fp_per_day,
+                # Alert threshold (80% recall on validation), used unchanged when serving.
+                "val_threshold": metrics.threshold,
                 RECALL_METRIC: metrics.recall_at_threshold,
             }
         )

@@ -4,8 +4,9 @@
 logs, prioritises vulnerabilities, and recommends least-privilege IAM policies. A human
 approves every remediation.
 
-> Status: **Phase 0: scaffolding.** Features are added phase by phase. See
-> [EVALUATION.md](EVALUATION.md) for which claims are implemented and where they are tested.
+> Status: **Phase 4 of 11.** CloudTrail ingestion, ML detection (Isolation Forest + XGBoost
+> with an MLflow registry) and a JWT-secured API with the detection agent are working.
+> See [EVALUATION.md](EVALUATION.md) for which claims are implemented and where they are tested.
 
 ## The problem
 

@@ -23,6 +23,11 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | Build ML dataset | `make dataset`: exports `events` to `data/processed/events.parquet` (first run only; `--refresh` to redo), injects labelled attacks, builds 1-hour identity windows and a time-based train/val/test split (`dataset.parquet`). |
 | Train models | `make up` (MLflow at http://localhost:5000), then `make train`: Isolation Forest and XGBoost, each registered; the `production` alias moves only if validation PR-AUC improves. About 30 s. |
 | Evaluate | `make eval`: scores rules + production models on the test period and rewrites the metrics block in `EVALUATION.md` (`--skip-loso` skips the leave-one-scenario-out refits). About 15 s. |
+| Run the API on the host | `make api` → http://localhost:8000/api/docs ("Authorize" button: email + password) |
+| Create the first admin | `make create-admin EMAIL=you@example.com` (password prompted, or `THREATLOOM_PASSWORD`); further users via `POST /api/auth/register` |
+| Raise findings | `make detect SINCE=2020-04-08 UNTIL=2020-10-08` (default: yesterday). Idempotent; analyst status changes survive re-runs. The flaws.cloud test period needs ~2.3 GB RAM because it loads each active identity's full history; daily runs on a normal account are far smaller |
+| Pick up a newly promoted model | `POST /api/detections/reload` (admin) or restart the API |
+| Turn on Bedrock | `LLM_PROVIDER=bedrock` (needs AWS credentials with `bedrock:InvokeModel` and model access in the Bedrock console). Every answer is cached in `llm_cache`; `SELECT count(*), sum(hits) FROM llm_cache;` shows calls saved |
 | Count logs without a DB | `.venv/bin/python -m threatloom.ingestion.cloudtrail_loader <path> --dry-run` |
 | Stop (keep data) | `make down` |
 | Logs | `make logs` |

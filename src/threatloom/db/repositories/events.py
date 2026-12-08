@@ -6,6 +6,7 @@ domain terms ("events for this identity") and get typed results back.
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -63,3 +64,60 @@ class EventRepository:
             stmt = stmt.where(Event.event_time < end)
         result = await self.session.scalars(stmt.order_by(Event.event_time, Event.id))
         return result.all()
+
+    async def active_identities(self, start: datetime, end: datetime) -> list[str]:
+        result = await self.session.scalars(
+            select(Event.identity_key)
+            .distinct()
+            .where(Event.event_time >= start, Event.event_time < end)
+        )
+        return sorted(result.all())
+
+    async def search(
+        self,
+        *,
+        identity_key: str | None = None,
+        action: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        errors_only: bool = False,
+        limit: int = 100,
+    ) -> Sequence[Event]:
+        """Newest-first event search. `action` is IAM-style, e.g. "iam:CreateUser"."""
+        stmt = select(Event)
+        if identity_key is not None:
+            stmt = stmt.where(Event.identity_key == identity_key)
+        if action is not None:
+            service, _, name = action.partition(":")
+            stmt = stmt.where(
+                Event.event_source == f"{service}.amazonaws.com", Event.event_name == name
+            )
+        if start is not None:
+            stmt = stmt.where(Event.event_time >= start)
+        if end is not None:
+            stmt = stmt.where(Event.event_time < end)
+        if errors_only:
+            stmt = stmt.where(Event.error_code.is_not(None))
+        result = await self.session.scalars(
+            stmt.order_by(Event.event_time.desc(), Event.id.desc()).limit(limit)
+        )
+        return result.all()
+
+    async def feature_rows(
+        self, identity_keys: Sequence[str], end: datetime, batch_size: int = 50_000
+    ) -> list[tuple[Any, ...]]:
+        """EVENT_COLUMNS for these identities, full history before `end` (first-seen
+        features need the identity's whole past, exactly as in training)."""
+        from threatloom.ml.features import EVENT_COLUMNS
+
+        rows: list[tuple[Any, ...]] = []
+        for i in range(0, len(identity_keys), 500):
+            chunk = list(identity_keys[i : i + 500])
+            result = await self.session.stream(
+                select(*[getattr(Event, c) for c in EVENT_COLUMNS])
+                .where(Event.identity_key.in_(chunk), Event.event_time < end)
+                .execution_options(yield_per=batch_size)
+            )
+            async for partition in result.partitions(batch_size):
+                rows.extend(tuple(r) for r in partition)
+        return rows

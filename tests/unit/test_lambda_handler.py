@@ -94,3 +94,36 @@ def test_log_key_with_non_cloudtrail_content_is_skipped() -> None:
     result = asyncio.run(process_s3_event(s3_event(LOG_KEY), s3, ListSink()))
     assert result.processed == []
     assert result.skipped == [f"s3://trail-bucket/{LOG_KEY}"]
+
+
+def test_forward_mode_posts_raw_records_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    from threatloom.ingestion import lambda_handler
+
+    monkeypatch.setattr(lambda_handler, "BATCH_SIZE", 4)
+    sent: list[tuple[str, int]] = []
+
+    async def post(source: str, records: list[dict[str, Any]]) -> dict[str, Any]:
+        sent.append((source, len(records)))
+        return {
+            "records_seen": len(records),
+            "normalized": len(records) - 1,
+            "rejected": 1,
+            "inserted": len(records) - 1,
+            "duplicates": 0,
+            "rejected_reasons": {"missing_event_time": 1},
+        }
+
+    s3 = FakeS3({("trail-bucket", LOG_KEY): SAMPLE_GZ})
+    result = asyncio.run(lambda_handler.forward_s3_event(s3_event(LOG_KEY), s3, post))
+    assert [n for _, n in sent] == [4, 4, 4]  # 12 sample records in batches of 4
+    assert result.stats.records_seen == 12 and result.stats.rejected_reasons == {
+        "missing_event_time": 3
+    }
+    assert result.processed == [f"s3://trail-bucket/{LOG_KEY}"]
+
+
+def test_http_poster_requires_https() -> None:
+    from threatloom.ingestion.lambda_handler import make_http_poster
+
+    with pytest.raises(ValueError, match="https"):
+        make_http_poster("http://example.com/api/ingest", "k")

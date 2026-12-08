@@ -11,13 +11,13 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 
 | # | Claim | Status | Evidence (file / test) |
 |---|---|---|---|
-| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | ⬜ | |
+| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | 🟡 | Detection agent with its own tools (`agents/detection/tools.py`: `query_events`, `get_timeline`, `score_identity`) and LLM explanations (`agents/detection/agent.py`); tests `tests/integration/test_detection_api.py`. **Pending:** exposure and access agents (Phases 5–6), LangGraph supervisor (Phase 7). |
 | R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
-| R3 | Unsupervised anomaly model (Isolation Forest) | ✅ | `src/threatloom/ml/train_unsupervised.py` (300 trees, trained without labels), registered as `threatloom-isoforest`, saved with skops (no pickle). Test PR-AUC 0.244, recall 0.84 at 2.75 FP/day; the only model that catches 100% of recon bursts, including when they were never labelled. See [metrics](#anomaly-detection-metrics). |
+| R3 | Unsupervised anomaly model (Isolation Forest) | ✅ | `src/threatloom/ml/train_unsupervised.py` (300 trees, trained without labels), registered as `threatloom-isoforest`, saved with skops (no pickle). Test PR-AUC 0.244, recall 0.84 at 2.75 FP/day; the only model that catches 100% of recon bursts, including when they were never labelled. Scores stored per identity-window in `identity_windows` by `jobs/detect.py` (8,374 real windows scored, see [Detection on real traffic](#detection-on-real-flawscloud-traffic)). |
 | R4 | Supervised anomaly model (XGBoost) | ✅ | `src/threatloom/ml/train_supervised.py` (class-weighted, early stopping on validation PR-AUC), registered as `threatloom-xgboost`. Test PR-AUC 0.904, P@100 = 1.00; drops sharply on attack types it never saw (leave-one-scenario-out). Labels from attack injection ([data/labels/README.md](data/labels/README.md)). |
 | R5 | Engineered per-identity features | ✅ | 18 features per 1-hour identity window: volume, diversity, error/AccessDenied ratios, write and off-hours ratios, MITRE-mapped sensitive APIs, and *first-seen* behaviour (new actions, regions, IPs, user agents vs. the identity's own history, computed backwards only). `src/threatloom/ml/features.py`, `tests/unit/test_features.py`, `notebooks/02_feature_engineering.ipynb`. Dataset: 55,924 windows, 1,066 labelled attacks by injection ([data/labels/README.md](data/labels/README.md)). |
 | R6 | Evaluated via precision@k and PR-AUC | ✅ | `src/threatloom/ml/evaluate.py` (`make eval`): P@10/50/100, PR-AUC, recall and FP/day at a validation-chosen threshold, per-scenario recall, leave-one-scenario-out. Chronological split, test period never used for selection. `tests/unit/test_evaluate.py`, `notebooks/03_model_comparison.ipynb`. |
-| R7 | MLOps pipeline with MLflow model registry | 🟡 | MLflow server (Postgres backend) in `docker-compose.yml`; every run logs params, metrics, features and git commit; `ml/registry.py` registers each model and moves the `production` alias only if validation PR-AUC improves (demonstrated: v2 of both models registered, not promoted). Serving loads `models:/<name>@production`. **Pending:** scheduled weekly retrain job (Phase 8). |
+| R7 | MLOps pipeline with MLflow model registry | 🟡 | MLflow server (Postgres backend) in `docker-compose.yml`; every run logs params, metrics (incl. the serving threshold), features and git commit; `ml/registry.py` registers each model and moves the `production` alias only if validation PR-AUC improves (demonstrated: v2 of both models registered, not promoted; `tests/unit/test_registry.py`). The API loads `models:/<name>@production` (`GET /api/models`, `POST /api/detections/run`, `api/routes/detections.py`). **Pending:** scheduled weekly retrain job (Phase 8). |
 | R8 | Drift monitoring | ⬜ | |
 | R9 | Automated vulnerability management: CVSS, EPSS, CISA KEV, code reachability | ⬜ | |
 | R10 | Least-privilege IAM policies from actual CloudTrail usage | ⬜ | |
@@ -25,10 +25,10 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | R12 | Evaluated with RAGAS | ⬜ | |
 | R13 | Hardened against prompt injection | ⬜ | |
 | R14 | Human-in-the-loop approval | ⬜ | |
-| R15 | JWT-secured RESTful APIs via FastAPI and SQLAlchemy | ⬜ | FastAPI app + `/api/health` exist (`src/threatloom/api/main.py`, `tests/unit/test_health.py`); JWT and SQLAlchemy not yet |
+| R15 | JWT-secured RESTful APIs via FastAPI and SQLAlchemy | ✅ | `src/threatloom/api/`: OAuth2 password login issuing HS256 JWTs (`security.py`), argon2id password hashes, role guards viewer < analyst < admin (`deps.py`), admin-only user creation, service-key auth for `/api/ingest`; routes for findings, identities, events, detections, models; OpenAPI at `/api/docs`. Async SQLAlchemy repositories in `db/repositories/`. Tests: `tests/integration/test_auth_api.py` (forged, expired, `alg=none` and deactivated-user tokens rejected), `test_detection_api.py`, `test_ingest_api.py`, `tests/unit/test_security.py`. |
 | R16 | Deployed on AWS (EC2, Lambda, S3, EventBridge, Secrets Manager) via Terraform and Docker | ⬜ | |
 | R17 | GitHub Actions CI/CD via OIDC | ⬜ | `ci.yml` exists (lint, types, tests); OIDC deploy not yet |
-| R18 | pytest unit/integration tests | ⬜ | `tests/unit/` started; coverage reported in CI |
+| R18 | pytest unit/integration tests | 🟡 | 100 tests (`tests/unit`, `tests/integration` with a throwaway pgvector Postgres via testcontainers), 80% branch coverage, run in CI with the coverage report uploaded. **Pending:** `tests/smoke` against the deployed URL (Phase 10). |
 | R19 | Automated security scans (Trivy, pip-audit) in CI | ⬜ | |
 | R20 | Pandas, NumPy, PostgreSQL, pgvector, Docker, Terraform, GitHub Actions | ⬜ | |
 
@@ -109,6 +109,25 @@ XGBoost provides a precise, well-ranked top of the queue.
 **Limitations:** labels are synthetic, and real CTF probing is labelled 0. Test-period
 positives are few (11–51 windows per scenario), so per-scenario recalls carry roughly
 ±0.1–0.15 sampling error.
+
+## Detection on real flaws.cloud traffic
+
+Measured 2026-12-08 with `python -m threatloom.jobs.detect --since 2020-04-08 --until 2020-10-08`
+(the test period of the **real** events only, no injected attacks), production models v1:
+
+| Metric | Value |
+|---|---|
+| Identities active / events of history loaded | 311 / 1,202,413 |
+| Identity-hours scored (stored in `identity_windows`) | 8,374 |
+| Findings raised | 519 over 183 days = **2.8 per day** (critical 1, medium 169, low 349) |
+| Run time / peak memory | 2 min 19 s / 2.3 GB (laptop, WSL2) |
+
+The 2.8 alerts/day matches the FP/day measured on the labelled test set (Isolation Forest 2.75,
+XGBoost 0.01), so the offline evaluation predicts the live alert volume. The single critical
+finding is an anonymous principal calling high-impact S3 APIs with an error spike and an
+enumeration burst (both detectors fired; top SHAP features: `write_ratio`, `n_sensitive`,
+`n_distinct_ips`). This background is CTF traffic, so many "false positives" are in fact
+real probing that the labels count as normal.
 
 ## RAG evaluation (RAGAS) *(Phase 8)*
 

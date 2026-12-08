@@ -39,6 +39,22 @@ CloudTrail logs are **untrusted input**: request parameters, user agents and eve
 | Raw logs, datasets or model binaries leaking via git | `data/raw`, `data/processed`, `mlruns/`, `mlflow.db`, model files gitignored; notebook plot images excluded from secret scanning by a narrow `"image/png"` line regex | `.gitignore`, `.secrets.baseline` |
 | MLflow UI exposed | MLflow binds to `127.0.0.1` with a host allow-list; it is never published through Caddy | `docker-compose.yml` |
 
+## Controls in place (Phase 4: API, auth, detection agent)
+
+| Risk | Control | Where / test |
+|---|---|---|
+| Password theft from the database | argon2id hashes (salted, memory-hard); passwords never logged; min length 12 | `api/security.py`; `test_password_hash_is_salted_argon2id_and_verifies` |
+| Token forgery / algorithm confusion | HS256 pinned on decode (the token's own `alg` is ignored, `none` rejected); `iss`, `exp`, `iat`, `sub` required; 60-minute lifetime | `decode_access_token`; `test_alg_none_and_missing_claims_are_rejected`, `test_protected_routes_reject_missing_forged_and_expired_tokens` |
+| Weak or default signing key in production | Settings refuse the dev JWT secret when `ENVIRONMENT=prod` and any secret under 32 characters | `config.py`; `test_production_refuses_dev_or_short_jwt_secret` |
+| Account enumeration on login | Identical error and an argon2 verification even for unknown emails (equal timing) | `routes/auth.py`; `test_login_failures_look_identical` |
+| Privilege escalation | Role guards (viewer < analyst < admin) on every route; no self-registration; the role is re-read from the DB on each request, so revocation is immediate | `api/deps.py`; `test_only_admins_can_register_users`, `test_viewer_is_read_only`, `test_deactivated_user_is_locked_out_immediately` |
+| Unauthenticated log injection via the ingest endpoint | Separate service key compared in constant time (`hmac.compare_digest`); endpoint disabled when the key is unset, empty or under 16 characters (a blank env var can never mean "accept an empty key"); batch size capped at 5,000; records re-validated by the normaliser | `require_ingest_key`, `routes/ingest.py`; `tests/integration/test_ingest_api.py`, `test_ingest_endpoint_is_disabled_without_a_strong_key` |
+| Lambda sending logs over plain HTTP | Poster refuses non-HTTPS URLs; key read from Secrets Manager at runtime, never in env vars | `lambda_handler.make_http_poster`; `test_http_poster_requires_https` |
+| Prompt injection through log content (user agents, error messages are attacker-controlled) | Evidence is truncated and passed only inside an `<evidence>` block the system prompt marks as untrusted data; the LLM explains evidence but cannot change scores, severity or status (code computes them) | `agents/detection/agent.py`; `test_findings_api_triage_and_explain`. A dedicated guardrail follows in Phase 7 |
+| Unbounded LLM spend | Provider defaults to an offline fake; Bedrock answers cached in Postgres; failed or truncated answers are not cached; explanations stored on the finding | `llm/factory.py`, `llm/cache.py`; `tests/integration/test_llm_cache.py` |
+| Untraceable triage decisions | Every status change, explanation and user creation goes to the append-only `audit_log` | `db/repositories/audit.py` (no update/delete methods) |
+| Expensive admin operations used as a denial of service | Detection over the API is admin-only and limited to 31 days per call | `routes/detections.py`; `test_admin_runs_detection_through_the_api_with_production_models` |
+
 ## Threat model *(planned, Phase 7 and Phase 11)*
 
 Planned topics: prompt injection (direct and indirect, via retrieved chunks), secret and

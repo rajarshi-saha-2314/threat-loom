@@ -32,7 +32,55 @@ Why not `root_path`: FastAPI deprecated `FastAPI(root_path=...)`. A server-level
 `--root-path` assumes the proxy strips the prefix, and then the docs break when the API is
 hit directly on `:8000`.
 
-## Agent graph *(planned, Phase 4 and Phase 7)*
+## API (Phase 4)
+
+All routes live under `/api` (OpenAPI at `/api/docs`).
+
+| Route | Role | Purpose |
+|---|---|---|
+| `POST /auth/login` | none | OAuth2 password flow → JWT (60 min) |
+| `GET /auth/me`, `POST /auth/register` | any / admin | who am I; create users (no self-registration) |
+| `GET /findings`, `/findings/summary`, `/findings/{id}` | viewer | queue (most severe first), counts, detail with audit history |
+| `PATCH /findings/{id}` | analyst | triage: acknowledged / dismissed / resolved (+ note), audited |
+| `POST /findings/{id}/explain` | analyst | detection agent writes a plain-English explanation (cached) |
+| `GET /events`, `/identities/{arn}/timeline`, `/identities/{arn}/score` | viewer | the detection agent's tools, exposed directly |
+| `POST /identities/{arn}/investigate` | analyst | agent summary of an identity's risk over a period |
+| `GET /models`, `POST /detections/run`, `POST /detections/reload` | viewer / admin | production model versions and thresholds; run detection (≤ 31 days) |
+| `POST /ingest` | service key | raw CloudTrail records from the S3-triggered Lambda |
+| `GET /health`, `/health/ready` | none | liveness; readiness (DB) |
+
+Every request re-loads the user from the database, so role changes and deactivation take
+effect immediately (no waiting for the token to expire).
+
+## Detection agent (Phase 4)
+
+```mermaid
+flowchart LR
+    EB[EventBridge nightly<br/>or POST /detections/run] --> J[jobs/detect.py]
+    J -->|full history of active identities| EV[(events)]
+    J --> F[features.py<br/>1-hour identity windows]
+    F --> S[scoring.py]
+    REG[(MLflow registry<br/>@production + thresholds)] --> S
+    S -->|scores + SHAP| W[(identity_windows)]
+    S -->|"alert = XGBoost OR IsolationForest"| FI[(findings)]
+    FI --> API[/findings API/]
+    API -->|explain| DA[DetectionAgent]
+    DA -->|tools: get_timeline, score_identity| EV
+    DA -->|evidence only| LLM[ChatModel<br/>fake or Bedrock Claude Haiku 5.5<br/>+ Postgres cache]
+```
+
+* **Numbers come from code, words from the LLM.** The agent gathers the evidence (scores,
+  fired rules, top SHAP features, hour summaries) with its tools and asks the LLM only to
+  explain it, so a hallucination cannot change a score or a severity.
+* **Severity policy** (`agents/detection/scoring.py`): critical = both detectors and a
+  high-impact API; high = both, or XGBoost alone; medium = Isolation Forest alone with 2+ rule
+  points; low = Isolation Forest alone.
+* **LLM provider** is `fake` (offline, deterministic) unless `LLM_PROVIDER=bedrock`. Bedrock
+  chat uses Claude Haiku 5.5 through the Anthropic SDK's Bedrock client (AWS credential
+  chain, no API keys); embeddings use Titan Text Embeddings V2. Every chat answer is cached in
+  `llm_cache` by a hash of model + prompts, so repeated questions cost nothing.
+
+## Agent graph *(planned, Phase 7)*
 
 ## Data flow
 
@@ -64,9 +112,10 @@ flowchart LR
   query, plus `request_parameters` and `resources` as JSONB for explanations and resource
   scoping. `responseElements` and the full raw record are not copied; the raw files stay
   in S3 / `data/raw`.
-- **Sinks.** Today: the Postgres sink (`DATABASE_URL`). Planned for the deployed Lambda
-  (Phase 4): an HTTPS sink that POSTs batches to an authenticated API ingest endpoint, so
-  the database never needs to be reachable from outside the EC2 instance.
+- **Transports.** Locally: the Postgres sink (`DATABASE_URL`). Deployed: the Lambda POSTs raw
+  records in batches of 1,000 to `POST /api/ingest` with the `X-Ingest-Key` service key
+  (from Secrets Manager), and the API normalises them with the same code. The database is
+  never reachable from outside the EC2 instance.
 
 ### `events` table
 

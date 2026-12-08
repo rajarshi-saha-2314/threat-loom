@@ -54,6 +54,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-threatloom}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-threatloom}
       MLFLOW_TRACKING_URI: http://mlflow:5000
       AWS_REGION: ${AWS_REGION:-ap-south-1}
+      # Unset JWT_SECRET falls back to the dev default (refused when ENVIRONMENT=prod).
+      JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-jwt-secret-change-me-0000}  # pragma: allowlist secret
+      INGEST_API_KEY: ${INGEST_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
