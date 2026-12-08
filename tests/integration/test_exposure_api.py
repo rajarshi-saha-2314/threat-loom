@@ -153,6 +153,10 @@ async def test_issue_is_created_only_after_approval(
     finding_id, analyst = await scan_and_get_finding(client, make_user)
     admin = await make_user("admin")
 
+    # only anomalies have LLM explanations (regression: this used to raise a 500)
+    assert (
+        await client.post(f"/findings/{finding_id}/explain", headers=analyst)
+    ).status_code == 422
     resp = await client.post(f"/findings/{finding_id}/remediation", headers=analyst)
     assert resp.status_code == 201
     approval = resp.json()

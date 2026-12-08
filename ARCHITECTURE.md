@@ -51,6 +51,10 @@ All routes live under `/api` (OpenAPI at `/api/docs`).
 | `POST /findings/{id}/remediation` | analyst | draft a GitHub issue for a vulnerability finding → pending approval |
 | `GET /approvals`, `/approvals/{id}` | viewer | the approval queue, with the exact payload that would run |
 | `POST /approvals/{id}/approve`, `/reject` | admin | approve (executes once) or reject; audited |
+| `GET /access/policies`, `PUT /access/policies` | viewer / admin | identity policies (validated before storing) |
+| `POST /access/recommendations` | analyst | least-privilege policy from CloudTrail usage (N days, flagged hours excluded) |
+| `GET /access/recommendations`, `/{id}` | viewer | summary, recommended documents, pattern-by-pattern diff, approval status |
+| `POST /access/recommendations/{id}/approval` | analyst | queue for an admin decision (never applied to AWS) |
 | `POST /ingest` | service key | raw CloudTrail records from the S3-triggered Lambda |
 | `GET /health`, `/health/ready` | none | liveness; readiness (DB) |
 
@@ -128,6 +132,39 @@ dependency can still be reached through another library.
   *n* new CVEs takes about 6·*n* s; afterwards everything comes from `enrichment_cache`.
 * **Remediation is a request, not an action.** The agent drafts the exact issue; it is
   created only when an admin approves it (see [SECURITY.md](SECURITY.md)).
+
+## Access agent (Phase 6)
+
+```mermaid
+flowchart LR
+    P[(iam_policies)] --> PP[policy_parser.py<br/>Allow/Deny, NotAction,<br/>NotResource, Condition]
+    CAT[catalog.py<br/>23,752 actions] --> PP
+    EV[(events)] --> UA[usage_analyzer.py<br/>event → IAM action<br/>authorised calls only]
+    FI[(findings: anomaly hours)] -.->|excluded| UA
+    PP --> G[policy_generator.py]
+    UA --> G
+    G --> R[(policy_recommendations<br/>documents + diff)]
+    R -->|analyst requests| AG[approval gate]
+    AG -->|admin approves| ACC[accepted + manual apply commands<br/>no AWS call]
+```
+
+* **Granted** = every catalogued action an Allow statement matches (wildcards and `NotAction`
+  expanded over AWS's own service map), minus unconditional all-resource Denies.
+  **Kept** = granted actions with at least one authorised call in the window.
+  **Reduction** = 1 − kept / granted.
+* **The new policy never reaches further than the old one.** Kept actions are written
+  explicitly (no wildcards) under the same Resource / NotResource / Condition as the
+  statement(s) that granted them; an action granted by several scoped statements keeps all
+  of them (narrowing to one could break real access). Deny statements are copied unchanged.
+  Output is split into documents under IAM's 6,144-character managed-policy limit.
+* **CloudTrail is not IAM.** `usage_analyzer.py` maps event names to actions (S3
+  `ListObjects` → `s3:ListBucket`, API Gateway by HTTP verb, Lambda/CloudFront API-version
+  suffixes, renamed service prefixes) and reports anything unmappable. Only successful calls
+  (and EC2 dry runs) count: other errors can happen before authorisation.
+* **Not learning from attackers.** Hours the detection agent flagged for the identity (not
+  dismissed) are excluded by default, and the actions seen only there are listed.
+* **No evidence ≠ no use.** With no conclusive events in the window the agent refuses to
+  recommend, instead of proposing to remove everything (it may be a logging gap).
 
 ## Agent graph *(planned, Phase 7)*
 

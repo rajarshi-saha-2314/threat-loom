@@ -137,7 +137,9 @@ async def explain(
     if finding.explanation:
         return Explanation(finding_id=finding_id, explanation=finding.explanation, cached=True)
     if finding.kind != "anomaly":
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Only anomalies can be explained")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only anomalies can be explained"
+        )
     text = await DetectionAgent(llm, settings.llm_max_tokens).explain_finding(session, finding)
     finding.explanation = text
     await AuditRepository(session).record(

@@ -71,6 +71,17 @@ CloudTrail logs are **untrusted input**: request parameters, user agents and eve
 | Scanner image swapped upstream | Trivy container pinned by tag **and** sha256 digest | `scanners.TRIVY_IMAGE` |
 | Hammering or being blocked by public vulnerability APIs | NVD calls spaced 6 s (0.6 s with a key), EPSS batched 100 per call, KEV fetched once; all responses cached in Postgres with TTLs | `enrichment.py`; `test_enricher_combines_sources_and_caches` (second run makes zero calls) |
 
+## Controls in place (Phase 6: access agent)
+
+| Risk | Control | Where / test |
+|---|---|---|
+| ThreatLoom changes IAM in the account | It never does: there is no IAM write call anywhere in the code. An approved recommendation is only *marked accepted* with the documents and the commands a human runs | `agents/access/agent.py` (`accept_recommendation`); `test_recommendation_flow` asserts `applied_to_aws: false` |
+| A recommendation widens access | Kept actions inherit the exact Resource / NotResource / Condition of the statements that granted them; Denies copied unchanged; the new policy is re-evaluated in tests to grant every kept action and none of the removed ones | `policy_generator.py`; `test_least_privilege_keeps_used_actions_scopes_and_denies`, `test_action_granted_by_two_scoped_statements_keeps_both_scopes` |
+| A compromised identity's activity becomes "needed" permissions | Events inside hours flagged by the detection agent are excluded by default and listed (`used_only_while_flagged`) | `usage_analyzer.py`; `test_activity_in_flagged_hours_is_not_learned` |
+| Missing logs lead to "remove everything" | No conclusive events in the window → the agent refuses (422) | `test_refuses_without_policies_or_evidence` |
+| Failed calls counted as permission | Only successful calls and EC2 dry runs count; AccessDenied-type errors are recorded as denied attempts; other errors ignored | `test_recommendation_flow` (throttled `RunInstances` not kept) |
+| Malformed or resource-based policies accepted | Strict validation (Effect, exactly one of Action/NotAction and Resource/NotResource, action syntax, Condition type, no Principal) before storing; storing policies is admin-only | `policy_parser.py`; `test_parse_rejects_invalid_statements` |
+
 ## Threat model *(planned, Phase 7 and Phase 11)*
 
 Planned topics: prompt injection (direct and indirect, via retrieved chunks), secret and

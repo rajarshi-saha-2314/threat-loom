@@ -67,7 +67,7 @@ async def request_remediation(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     if finding.kind != "vulnerability":
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "Only vulnerability findings have remediations"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only vulnerability findings have remediations"
         )
     d = finding.details
     vuln = await VulnerabilityRepository(session).find(
@@ -76,7 +76,7 @@ async def request_remediation(
     target = settings.scan_targets.get(d["target"])
     if vuln is None or target is None or not target.github_repo:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "No GitHub repository configured for this target"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "No GitHub repository configured for this target"
         )
     try:
         approval = await _gate(request).request(

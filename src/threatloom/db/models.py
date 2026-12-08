@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Float,
+    ForeignKey,
     Identity,
     Index,
     Integer,
@@ -277,3 +278,43 @@ class EnrichmentCache(Base):
     key: Mapped[str] = mapped_column(primary_key=True)
     data: Mapped[dict[str, Any]]
     fetched_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Policy(Base):
+    """An IAM identity policy attached to an identity (uploaded or read from AWS)."""
+
+    __tablename__ = "iam_policies"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    identity_key: Mapped[str]  # same key as events.identity_key (usually the ARN)
+    name: Mapped[str]
+    document: Mapped[dict[str, Any]]
+    source: Mapped[str] = mapped_column(default="upload")  # upload | file | aws
+    updated_by: Mapped[str]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (UniqueConstraint("identity_key", "name"),)
+
+
+class PolicyRecommendation(Base):
+    """A least-privilege policy generated from CloudTrail usage. Never applied automatically:
+    a human requests approval, and approval only marks it accepted (R14)."""
+
+    __tablename__ = "policy_recommendations"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    identity_key: Mapped[str]
+    lookback_days: Mapped[int]
+    period_start: Mapped[datetime]
+    period_end: Mapped[datetime]
+    original: Mapped[dict[str, Any]]  # {policy name: document} at generation time
+    recommended: Mapped[list[Any]]  # one or more policy documents (size limit)
+    summary: Mapped[dict[str, Any]]  # counts, reduction, sensitive removals, ...
+    changes: Mapped[list[Any]]  # per original pattern: grants / used / status
+    by_service: Mapped[dict[str, Any]]
+    diff_text: Mapped[str]
+    created_by: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    approval_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("approvals.id"))
+
+    __table_args__ = (Index(None, "identity_key", "created_at"),)

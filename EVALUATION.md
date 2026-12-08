@@ -11,7 +11,7 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 
 | # | Claim | Status | Evidence (file / test) |
 |---|---|---|---|
-| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | 🟡 | Detection agent with its own tools (`agents/detection/tools.py`: `query_events`, `get_timeline`, `score_identity`) and LLM explanations (`agents/detection/agent.py`); tests `tests/integration/test_detection_api.py`. Exposure agent (`agents/exposure/agent.py`: scan → enrich → reachability → rank, Phase 5). **Pending:** access agent (Phase 6), LangGraph supervisor (Phase 7). |
+| R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | 🟡 | Detection agent with its own tools (`agents/detection/tools.py`: `query_events`, `get_timeline`, `score_identity`) and LLM explanations (`agents/detection/agent.py`); tests `tests/integration/test_detection_api.py`. Exposure agent (`agents/exposure/agent.py`: scan → enrich → reachability → rank, Phase 5). Access agent (`agents/access/agent.py`, Phase 6). **Pending:** LangGraph supervisor (Phase 7). |
 | R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
 | R3 | Unsupervised anomaly model (Isolation Forest) | ✅ | `src/threatloom/ml/train_unsupervised.py` (300 trees, trained without labels), registered as `threatloom-isoforest`, saved with skops (no pickle). Test PR-AUC 0.244, recall 0.84 at 2.75 FP/day; the only model that catches 100% of recon bursts, including when they were never labelled. Scores stored per identity-window in `identity_windows` by `jobs/detect.py` (8,374 real windows scored, see [Detection on real traffic](#detection-on-real-flawscloud-traffic)). |
 | R4 | Supervised anomaly model (XGBoost) | ✅ | `src/threatloom/ml/train_supervised.py` (class-weighted, early stopping on validation PR-AUC), registered as `threatloom-xgboost`. Test PR-AUC 0.904, P@100 = 1.00; drops sharply on attack types it never saw (leave-one-scenario-out). Labels from attack injection ([data/labels/README.md](data/labels/README.md)). |
@@ -20,15 +20,15 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | R7 | MLOps pipeline with MLflow model registry | 🟡 | MLflow server (Postgres backend) in `docker-compose.yml`; every run logs params, metrics (incl. the serving threshold), features and git commit; `ml/registry.py` registers each model and moves the `production` alias only if validation PR-AUC improves (demonstrated: v2 of both models registered, not promoted; `tests/unit/test_registry.py`). The API loads `models:/<name>@production` (`GET /api/models`, `POST /api/detections/run`, `api/routes/detections.py`). **Pending:** scheduled weekly retrain job (Phase 8). |
 | R8 | Drift monitoring | ⬜ | |
 | R9 | Automated vulnerability management: CVSS, EPSS, CISA KEV, code reachability | ✅ | `agents/exposure/`: pip-audit (uv.lock / requirements) and Trivy (images) → OSV aliases + NVD CVSS + FIRST EPSS + CISA KEV, cached in Postgres → AST import reachability (`.py` and notebooks) → documented risk formula (`prioritizer.py`, [ARCHITECTURE](ARCHITECTURE.md#exposure-agent-phase-5)) → ranked `vulnerabilities` + actionable findings. Run on 4 of my repos and the ThreatLoom API image: 297 vulnerabilities ranked, see [Exposure agent on real repositories](#exposure-agent-on-real-repositories). Tests: `tests/unit/test_exposure.py` (parsers, CVSS vectors, enrichment + cache, reachability, ranking edge cases), `tests/integration/test_exposure_api.py`. |
-| R10 | Least-privilege IAM policies from actual CloudTrail usage | ⬜ | |
+| R10 | Least-privilege IAM policies from actual CloudTrail usage | ✅ | `agents/access/`: `policy_parser.py` (Allow/Deny, Action/NotAction, Resource/NotResource, Condition, `*`/`?` wildcards, case-insensitive), `catalog.py` (23,752 actions from AWS's policy-generator service map), `usage_analyzer.py` (CloudTrail event → IAM action, only authorised calls count), `policy_generator.py` (explicit actions per original resource scope, Denies kept, split under the 6,144-char limit, pattern-by-pattern diff). Flagged anomaly hours are excluded by default. On flaws.cloud `Level6`: **87.7% fewer granted actions** (3,447 → 425), **98.6%** (→ 48) when hours ThreatLoom flagged are excluded; see [IAM least-privilege reduction](#iam-least-privilege-reduction). Tests: `tests/unit/test_access.py` (tricky wildcards, NotAction, scoped/conditional denies, multi-scope grants, size split), `tests/integration/test_access_api.py`. |
 | R11 | RAG chatbot (Bedrock embeddings, pgvector hybrid search) over MITRE ATT&CK and runbooks | ⬜ | |
 | R12 | Evaluated with RAGAS | ⬜ | |
 | R13 | Hardened against prompt injection | ⬜ | |
-| R14 | Human-in-the-loop approval | ✅ | `guardrails/approval.py`: agents and routes can only *request* a remediation; the stored payload runs only on `POST /api/approvals/{id}/approve` (admin), once (row lock, final states), optional four-eyes rule, every step in `audit_log`. GitHub issues (`integrations/github_issues.py`) are created only by the approved executor. Tests: `test_issue_is_created_only_after_approval`, `test_rejection_and_failures`. Demonstrated on a real fetch-wise finding (dry run: no GitHub token configured). IAM policy approvals follow in Phase 6. |
+| R14 | Human-in-the-loop approval | ✅ | `guardrails/approval.py`: agents and routes can only *request* a remediation; the stored payload runs only on `POST /api/approvals/{id}/approve` (admin), once (row lock, final states), optional four-eyes rule, every step in `audit_log`. GitHub issues (`integrations/github_issues.py`) are created only by the approved executor. Tests: `test_issue_is_created_only_after_approval`, `test_rejection_and_failures`. Demonstrated on a real fetch-wise finding (dry run: no GitHub token configured). IAM recommendations use the same gate (`iam_policy.accept`): approval records acceptance and the manual apply commands, and nothing is applied to AWS (`test_recommendation_flow`). |
 | R15 | JWT-secured RESTful APIs via FastAPI and SQLAlchemy | ✅ | `src/threatloom/api/`: OAuth2 password login issuing HS256 JWTs (`security.py`), argon2id password hashes, role guards viewer < analyst < admin (`deps.py`), admin-only user creation, service-key auth for `/api/ingest`; routes for findings, identities, events, detections, models; OpenAPI at `/api/docs`. Async SQLAlchemy repositories in `db/repositories/`. Tests: `tests/integration/test_auth_api.py` (forged, expired, `alg=none` and deactivated-user tokens rejected), `test_detection_api.py`, `test_ingest_api.py`, `tests/unit/test_security.py`. |
 | R16 | Deployed on AWS (EC2, Lambda, S3, EventBridge, Secrets Manager) via Terraform and Docker | ⬜ | |
 | R17 | GitHub Actions CI/CD via OIDC | ⬜ | `ci.yml` exists (lint, types, tests); OIDC deploy not yet |
-| R18 | pytest unit/integration tests | 🟡 | 121 tests (`tests/unit`, `tests/integration` with a throwaway pgvector Postgres via testcontainers), 81% branch coverage, run in CI with the coverage report uploaded. **Pending:** `tests/smoke` against the deployed URL (Phase 10). |
+| R18 | pytest unit/integration tests | 🟡 | 170 tests (`tests/unit`, `tests/integration` with a throwaway pgvector Postgres via testcontainers), 81% branch coverage, run in CI with the coverage report uploaded. **Pending:** `tests/smoke` against the deployed URL (Phase 10). |
 | R19 | Automated security scans (Trivy, pip-audit) in CI | ⬜ | |
 | R20 | Pandas, NumPy, PostgreSQL, pgvector, Docker, Terraform, GitHub Actions | ⬜ | |
 
@@ -183,8 +183,67 @@ sentence-transformers 3.3.1"* (status `pending`, nothing executed); `POST
 `approval.approved` → `approval.executed`. With no `GITHUB_TOKEN` configured the executor
 returned a dry run instead of opening the issue.
 
+## IAM least-privilege reduction
+
+`make access-review` on the flaws.cloud `Level6` user (its leaked keys are the CTF's last
+level), 90 days to 2020-10-08 (17,657 conclusive events), against the policies the CTF
+walkthrough shows attached to it: `MySecurityAudit` and `list_apigateways`
+([provenance](data/knowledge/iam_policies/README.md)).
+
+| | Granted actions | Services | Used (kept) | Reduction | Documents (≤ 6,144 chars) |
+|---|---|---|---|---|---|
+| Learning from all activity | 3,447 | 210 | 425 in 68 services | **87.7%** | 3 |
+| Excluding the 43 hours ThreatLoom flagged (default) | 3,445 | 209 | 48 in 14 services | **98.6%** | 1 |
+
+**Before → after, pattern by pattern** (excerpt of `diff_text`, default run):
+
+```
+# 3445 actions granted across 209 services; 48 used -> 98.61% fewer actions
+- sagemaker:List*                                    removed           used 0/107
+- sagemaker:Describe*                                removed           used 0/85
+~ ec2:Describe*                                      narrowed          used 7/195
+~ iam:List*                                          narrowed          used 15/43
+~ iam:Get*                                           narrowed          used 8/41
+~ lambda:List*                                       narrowed          used 2/29
+  apigateway:GET                                     kept              used 1/1
+```
+
+The recommended policy lists 48 explicit actions (e.g. `ec2:DescribeInstances`,
+`ec2:DescribeSnapshots`, `iam:GetAccountAuthorizationDetails`, `iam:GetRolePolicy`, ...) on
+`*`, plus `apigateway:GET` kept under **both** original resource scopes (the us-west-2 REST
+APIs from `list_apigateways` and SecurityAudit's API Gateway paths): an action granted by
+several scoped statements keeps every scope, so nothing the identity used is cut off.
+
+**Why exclude flagged hours.** Level6 *is* a leaked key: 16,312 of its 17,657 events (92%)
+fall in hours the detection agent flagged, and 378 of the 425 actions it used appear *only*
+in those hours: account-wide enumeration sweeps (`autoscaling:Describe*`, `athena:List*`,
+`cloudformation:GetTemplate`, ...). A usage-based policy learned from them would turn an
+attacker's reconnaissance into "required" permissions. The exclusion depends on the
+detector, whose false positives are documented above (2.8 alerts/day on this account), so the
+API reports the excluded actions (`used_only_while_flagged`) and can be re-run with
+`exclude_anomalies=false`; analysts dismissing a false-positive finding brings those hours
+back.
+
+**Honest caveats.**
+* *The before-policy is a stand-in.* The 2017 `MySecurityAudit` content is not public; we use
+  AWS's current SecurityAudit (v95), which covers services that did not exist then (e.g. 100
+  `bedrock:*` actions). Evidence it is broader: **160 of the 350 actions Level6 was denied in
+  2020 are granted by the stand-in**. Excluding just those, the all-activity reduction is
+  87.1% instead of 87.7%; the real 2017 figure would be lower still.
+* *Mapping coverage.* Every event in the window mapped to an IAM action (or to a call that
+  needs none, like `sts:GetCallerIdentity`); 5 of those actions are not in today's catalog because the services were retired: 2 CodeStar
+  actions Level6 used (kept, because the policy's `codestar:List*` still matches them) and 3
+  CloudHSM Classic calls that were denied anyway. All 5 are reported as `unmapped`, not guessed. One used action (`elasticbeanstalk:ListAvailableSolutionStacks`) is not granted by
+  the stand-in at all, again pointing at the 2017/2026 policy difference.
+* *Action level, not resource level.* Usage is matched per action; resource scopes are copied
+  from the original statements rather than narrowed to the ARNs actually touched.
+* *Only successful calls count* (plus EC2 dry runs). Other errors are inconclusive: on this
+  account 222,646 `RunInstances` calls by Level6 failed with throttling, which says nothing
+  about permission. The 350 denied attempts are reported separately.
+
+Speed: 2.7 s end to end for this identity (two usage passes over its events in Postgres plus
+generation), 150 MB RSS.
+
 ## RAG evaluation (RAGAS) *(Phase 8)*
 
 ## Prompt-injection red-team *(Phase 8)*
-
-## IAM least-privilege reduction *(Phase 6)*

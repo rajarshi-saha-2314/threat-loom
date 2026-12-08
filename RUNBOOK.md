@@ -31,6 +31,8 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | Scan dependencies (exposure agent) | Set `SCAN_TARGETS` in `.env` (JSON: name → `path` or `image`, optional `github_repo`), then `make scan` (all) or `make scan TARGETS="deal-drift"`. First run enriches every new CVE from NVD at ~6 s each; re-runs hit `enrichment_cache`. `NVD_API_KEY` makes it 10× faster |
 | Ranked vulnerabilities | `GET /api/vulnerabilities?target=deal-drift&priority=P1`, or `SELECT priority, risk_score, vuln_id, package FROM vulnerabilities ORDER BY risk_score DESC;` |
 | Open a GitHub issue for a finding | analyst: `POST /api/findings/{id}/remediation` → admin: `GET /api/approvals?status=pending`, then `POST /api/approvals/{id}/approve`. Without `GITHUB_TOKEN` the result is a dry run |
+| Least-privilege review | `make access-review IDENTITY=arn:aws:iam::811596193553:user/Level6 POLICIES="data/knowledge/iam_policies/flaws_Level6_MySecurityAudit.json data/knowledge/iam_policies/flaws_Level6_list_apigateways.json" DAYS=90 UNTIL=2020-10-08`. Prints the summary (stdout) and the diff (stderr); `--out DIR` (direct module call) writes `policy-N.json` + `diff.txt`. Via the API: `PUT /api/access/policies`, then `POST /api/access/recommendations` |
+| Refresh the IAM action catalog | `.venv/bin/python scripts/update_iam_catalog.py` (downloads AWS's policy-generator service map; commit the new `iam_actions.json.gz`) |
 | Count logs without a DB | `.venv/bin/python -m threatloom.ingestion.cloudtrail_loader <path> --dry-run` |
 | Stop (keep data) | `make down` |
 | Logs | `make logs` |
@@ -48,6 +50,8 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | `docker pull` fails with `EOF` or `tls: protocol version not supported` | Transient network/mirror failure to ghcr.io or mirror.gcr.io. Retry; it usually succeeds on the second attempt. |
 | Scan fails with `no uv.lock or requirements*.txt found` | The target has no pinned dependency file. Add a lockfile, or scan its container image instead. |
 | Scan very slow the first time | NVD public rate limit (5 requests / 30 s). Set `NVD_API_KEY`, or wait: results are cached for 7 days. |
+| Recommendation refused: "no conclusive CloudTrail activity" | The identity has no successful or denied calls in the window (wrong `until`, or logs missing). Check `SELECT max(event_time) FROM events WHERE identity_key = '...'`. |
+| An action the identity needs is missing from a recommendation | It was only used during flagged hours (`summary.used_only_while_flagged`); dismiss the false-positive finding or re-run with `exclude_anomalies=false`. |
 | Everything is very slow under WSL | The repo is on `/mnt/c`. Clone it into the WSL filesystem (`~/threat-loom`). |
 
 ## Production *(planned, Phase 10)*

@@ -4,9 +4,10 @@
 logs, prioritises vulnerabilities, and recommends least-privilege IAM policies. A human
 approves every remediation.
 
-> Status: **Phase 5 of 11.** CloudTrail ingestion, ML detection (Isolation Forest + XGBoost
-> with an MLflow registry), a JWT-secured API with the detection agent, and the exposure
-> agent (CVSS + EPSS + KEV + reachability ranking, approval-gated GitHub issues) are working.
+> Status: **Phase 6 of 11.** CloudTrail ingestion, ML detection (Isolation Forest + XGBoost
+> with an MLflow registry), a JWT-secured API, and three agents are working: detection,
+> exposure (CVSS + EPSS + KEV + reachability ranking, approval-gated GitHub issues) and access
+> (least-privilege IAM policies from CloudTrail usage).
 > See [EVALUATION.md](EVALUATION.md) for which claims are implemented and where they are tested.
 
 ## The problem

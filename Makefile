@@ -86,6 +86,10 @@ detect: ## Score identity-hours with the production models and raise findings (S
 scan: ## Exposure agent: scan SCAN_TARGETS (TARGETS="a b" to pick some)
 	$(PY) -m threatloom.jobs.nightly_scan $(TARGETS)
 
+.PHONY: access-review
+access-review: ## Access agent: least-privilege review (IDENTITY=arn POLICIES="a.json b.json" DAYS UNTIL)
+	$(PY) -m threatloom.jobs.access_review $(IDENTITY) $(foreach f,$(POLICIES),--policy-file $(f)) --days $(or $(DAYS),90) $(if $(UNTIL),--until $(UNTIL))
+
 .PHONY: api
 api: ## Run the API on the host with auto-reload (http://localhost:8000/api/docs)
 	$(PY) -m uvicorn threatloom.api.main:app --reload --port 8000
