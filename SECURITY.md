@@ -13,6 +13,21 @@
 | Local services bind to `127.0.0.1` only | `docker-compose.yml` |
 | Compose refuses to start without a DB password (no default password) | `docker-compose.yml` (`${POSTGRES_PASSWORD:?}`) |
 | CI runs with a read-only `GITHUB_TOKEN` | `.github/workflows/ci.yml` (`permissions: contents: read`) |
+| Secret-scan false positives are allowlisted per line (`pragma: allowlist secret`) or by a narrow line regex (Alembic revision IDs), never by excluding whole files | `.secrets.baseline`, `tests/` |
+
+## Controls in place (Phase 1: ingestion)
+
+CloudTrail logs are **untrusted input**: request parameters, user agents and even
+`eventName` can be attacker-controlled (the flaws.cloud data is real attack traffic).
+
+| Risk | Control | Where / test |
+|---|---|---|
+| Malicious archive member paths (`../../`) writing outside the data dir | Tar members are read into memory and never extracted to disk | `cloudtrail_loader._iter_tar`; `test_iter_log_files_reads_tar_members_without_extracting` |
+| NUL bytes making Postgres reject a batch (a load-failure denial of service) | Stripped from every string and JSON key/value | `normalizer._strip_nul`; `test_nul_characters_are_stripped_everywhere`, `test_round_trip_preserves_types` |
+| Malformed records aborting a whole file | Rejected per record with a reason code and counted | `InvalidRecordError`; `test_invalid_records_are_rejected_with_reason` |
+| SQL injection via log content | Only parameterised SQLAlchemy Core inserts and queries; no string-built SQL | `db/repositories/events.py` |
+| Replayed or retried deliveries creating duplicate evidence | Unique `event_id` + `ON CONFLICT DO NOTHING` | `test_add_many_is_idempotent` |
+| Database credentials in config files | Alembic reads `DATABASE_URL` through settings (`SecretStr`); there is no `alembic.ini` holding a URL | `db/migrations/env.py` |
 
 ## Threat model *(planned, Phase 7 and Phase 11)*
 

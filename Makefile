@@ -1,35 +1,21 @@
-# ThreatLoom task runner. Recipes use bash (Git Bash on Windows, bash on Linux/CI).
-# Tools run as `python -m <tool>` through the project venv rather than via the .exe
-# wrappers uv generates, because Windows Smart App Control blocks those unsigned wrappers.
+# ThreatLoom task runner. Runs on Linux: WSL Ubuntu for local dev, ubuntu-24.04 in CI.
+# Tools run as `python -m <tool>` from the project venv so versions always come from uv.lock.
 # Targets are added phase by phase (train, eval, deploy, backup come later).
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-ifeq ($(OS),Windows_NT)
-  PY := .venv/Scripts/python.exe
-else
-  PY := .venv/bin/python
-endif
-
+PY := .venv/bin/python
 COMPOSE := docker compose
 
 .PHONY: help
 help: ## List targets
-	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 # ---------------------------------------------------------------- setup
-.PHONY: venv
-venv: ## Create .venv (stdlib venv on Windows: its launcher passes Smart App Control)
-ifeq ($(OS),Windows_NT)
-	@test -x $(PY) || "$$(uv python find 3.12)" -m venv .venv
-else
-	@test -x $(PY) || uv venv --python 3.12
-endif
-
 .PHONY: dev
-dev: venv ## Install all deps (locked) and the git pre-commit hooks
+dev: ## Install all deps (locked) and the git pre-commit hooks
 	uv sync --locked --all-groups
 	$(PY) -m pre_commit install
 
@@ -45,23 +31,55 @@ lint: ## Ruff lint + format check
 	$(PY) -m ruff format --check .
 
 .PHONY: typecheck
-typecheck: ## mypy (strict) on src/threatloom (falls back to Docker on Windows)
-	bash scripts/typecheck.sh
+typecheck: ## mypy (strict) on src/threatloom
+	$(PY) -m mypy
 
 .PHONY: unit
-unit: ## pytest with coverage
-	$(PY) -m pytest --cov --cov-report=term-missing --cov-report=xml
+unit: ## Unit tests only (fast, no Docker)
+	$(PY) -m pytest tests/unit
+
+.PHONY: integration
+integration: ## Integration tests (throwaway Postgres via testcontainers; needs Docker)
+	$(PY) -m pytest tests/integration
+
+.PHONY: cov
+cov: ## Unit + integration tests with coverage report (what CI runs)
+	$(PY) -m pytest tests/unit tests/integration --cov --cov-report=term-missing --cov-report=xml
 
 .PHONY: test
-test: lint typecheck unit ## Full gate: lint + types + tests (what CI runs)
+test: lint typecheck cov ## Full gate: lint + types + all tests with coverage
 
 .PHONY: secrets-scan
 secrets-scan: ## Scan the repo against the detect-secrets baseline
 	git ls-files -z | xargs -0 $(PY) -m detect_secrets.pre_commit_hook --baseline .secrets.baseline
 
+# ---------------------------------------------------------------- database
+.PHONY: migrate
+migrate: ## Apply Alembic migrations to DATABASE_URL (local compose DB by default)
+	$(PY) -m alembic upgrade head
+
+LOGS ?= data/raw/flaws_cloudtrail_logs.tar
+.PHONY: ingest
+ingest: ## Load CloudTrail logs into the DB (LOGS=<.tar | .json(.gz) | dir>)
+	$(PY) -m threatloom.ingestion.cloudtrail_loader $(LOGS)
+
+# ---------------------------------------------------------------- ML
+.PHONY: dataset
+dataset: ## Export events, inject labelled attacks, build the time-split feature table
+	$(PY) -m threatloom.ml.dataset
+
+.PHONY: train
+train: ## Train Isolation Forest + XGBoost, log to MLflow, promote if better (needs mlflow up)
+	$(PY) -m threatloom.ml.train_unsupervised
+	$(PY) -m threatloom.ml.train_supervised
+
+.PHONY: eval
+eval: ## Score baseline vs production models on the test period; updates EVALUATION.md
+	$(PY) -m threatloom.ml.evaluate
+
 # ---------------------------------------------------------------- local stack
 .PHONY: up
-up: ## Build and start db, mlflow, api, ui (needs Docker Desktop and .env)
+up: ## Build and start db, mlflow, api, ui (needs Docker and .env)
 	$(COMPOSE) up -d --build
 
 .PHONY: down

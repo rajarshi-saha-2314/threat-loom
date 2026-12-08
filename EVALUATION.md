@@ -12,7 +12,7 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | # | Claim | Status | Evidence (file / test) |
 |---|---|---|---|
 | R1 | LangGraph multi-agent system: supervisor with detection, exposure and access agents | ⬜ | |
-| R2 | Over AWS CloudTrail logs | ⬜ | |
+| R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
 | R3 | Unsupervised anomaly model (Isolation Forest) | ⬜ | |
 | R4 | Supervised anomaly model (XGBoost) | ⬜ | |
 | R5 | Engineered per-identity features | ⬜ | |
@@ -31,6 +31,23 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | R18 | pytest unit/integration tests | ⬜ | `tests/unit/` started; coverage reported in CI |
 | R19 | Automated security scans (Trivy, pip-audit) in CI | ⬜ | |
 | R20 | Pandas, NumPy, PostgreSQL, pgvector, Docker, Terraform, GitHub Actions | ⬜ | |
+
+## Ingestion (flaws.cloud)
+
+Measured on 2026-12-08 with `make ingest` (`data/raw/flaws_cloudtrail_logs.tar`, 20 gzip chunks, 240 MB):
+
+| Metric | Value |
+|---|---|
+| Records read | 1,939,207 (matches the publisher's count) |
+| Rejected (invalid) | 0 |
+| Unique events stored | 1,225,784 |
+| Duplicates skipped | 713,423, all byte-identical copies of the same `eventID` (verified on a chunk: 49,994 of 50,006 IDs appear exactly twice) |
+| Identities (`identity_key`) | 336; `backup` and `Level6` IAM users (the CTF's leaked keys) account for 91% of events |
+| Error rate | 70.8% of calls failed (permission probing by CTF players) |
+| Load time / peak memory | 19 min 57 s / 1.3 GB on a laptop (WSL2) |
+
+Finding: the published dataset counts each duplicated event twice, so a naive count
+overstates activity by 58%. The unique `event_id` constraint makes this harmless.
 
 ## Anomaly detection metrics *(Phase 3)*
 

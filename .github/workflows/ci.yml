@@ -36,8 +36,10 @@ jobs:
       - name: Type-check
         run: make typecheck
 
-      - name: Tests with coverage
-        run: make unit
+      # Integration tests start a throwaway Postgres via testcontainers (Docker is
+      # preinstalled on GitHub's ubuntu runners).
+      - name: Unit + integration tests with coverage
+        run: make cov
 
       - name: Upload coverage report
         if: always()

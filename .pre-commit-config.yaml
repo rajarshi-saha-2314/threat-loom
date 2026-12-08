@@ -1,50 +1,40 @@
-# ruff, mypy and detect-secrets run from the project venv ("local" hooks) so their versions
+# ruff, mypy and detect-secrets run from the project venv (.venv, created by `make dev`) so their versions
 # come from uv.lock: one source of truth, same versions as CI. Install with `make dev`.
 repos:
-  # Entries are overridden to `python -m <module>`: pre-commit's generated .exe wrappers are
-  # blocked by Windows Smart App Control on the dev machine. Behaviour is identical on Linux.
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: check-yaml
-        entry: python -m pre_commit_hooks.check_yaml
         args: [--allow-multiple-documents]
       - id: check-toml
-        entry: python -m pre_commit_hooks.check_toml
       - id: check-json
-        entry: python -m pre_commit_hooks.check_json
       - id: end-of-file-fixer
-        entry: python -m pre_commit_hooks.end_of_file_fixer
       - id: trailing-whitespace
-        entry: python -m pre_commit_hooks.trailing_whitespace_fixer
       - id: check-merge-conflict
-        entry: python -m pre_commit_hooks.check_merge_conflict
       - id: check-added-large-files
-        entry: python -m pre_commit_hooks.check_added_large_files
         args: [--maxkb=500]
       - id: detect-private-key
-        entry: python -m pre_commit_hooks.detect_private_key
 
   - repo: local
     hooks:
       - id: ruff-check
         name: ruff check
-        entry: uv run --frozen python -m ruff check --fix
+        entry: .venv/bin/python -m ruff check --fix
         language: system
         types_or: [python, pyi]
       - id: ruff-format
         name: ruff format
-        entry: uv run --frozen python -m ruff format
+        entry: .venv/bin/python -m ruff format
         language: system
         types_or: [python, pyi]
       - id: mypy
         name: mypy
-        entry: bash scripts/typecheck.sh
+        entry: .venv/bin/python -m mypy
         language: system
         types: [python]
         pass_filenames: false
       - id: detect-secrets
         name: detect-secrets
-        entry: uv run --frozen python -m detect_secrets.pre_commit_hook --baseline .secrets.baseline
+        entry: .venv/bin/python -m detect_secrets.pre_commit_hook --baseline .secrets.baseline
         language: system
         exclude: ^uv\.lock$

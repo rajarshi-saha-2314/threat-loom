@@ -34,7 +34,57 @@ hit directly on `:8000`.
 
 ## Agent graph *(planned, Phase 4 and Phase 7)*
 
-## Data flow *(planned, Phase 1 onward)*
+## Data flow
+
+### Ingestion (Phase 1)
+
+```mermaid
+flowchart LR
+    tar[flaws.cloud .tar<br/>local .json / .json.gz] --> files[iter_log_files]
+    s3[(S3 CloudTrail bucket)] -->|ObjectCreated| lambda[lambda_handler<br/>skips digests]
+    lambda --> parse
+    files --> parse[parse_log_bytes<br/>gzip + Records]
+    parse --> norm[normalize_record<br/>flatten, identity_key,<br/>strip NUL, reject invalid]
+    norm --> sink{EventSink}
+    sink -->|Postgres sink| repo[EventRepository.add_many<br/>ON CONFLICT DO NOTHING]
+    repo --> events[(events)]
+```
+
+- **One code path.** The local CLI (`python -m threatloom.ingestion.cloudtrail_loader`) and
+  the Lambda both call `parse_log_bytes` and `normalize_many`, so a record is normalised
+  identically however it arrives. Only the source of the bytes and the sink differ.
+- **Idempotent.** `events.event_id` (CloudTrail's `eventID`, or a SHA-256 of the record if
+  missing) is unique, and inserts use `ON CONFLICT DO NOTHING`. Re-running a load or a
+  retried Lambda invocation never duplicates rows.
+- **`identity_key`.** One stable "who" per event: the user ARN for IAM users and root,
+  the *role* ARN for assumed-role sessions (not the per-session ARN), and `service:<name>`,
+  `account:<id>` or `anonymous` otherwise. Per-identity features (Phase 2) and IAM usage
+  analysis (Phase 6) group on it. See `ingestion/normalizer.py` for the full rules.
+- **What is stored.** Flat columns for every field the detection, timeline and IAM agents
+  query, plus `request_parameters` and `resources` as JSONB for explanations and resource
+  scoping. `responseElements` and the full raw record are not copied; the raw files stay
+  in S3 / `data/raw`.
+- **Sinks.** Today: the Postgres sink (`DATABASE_URL`). Planned for the deployed Lambda
+  (Phase 4): an HTTPS sink that POSTs batches to an authenticated API ingest endpoint, so
+  the database never needs to be reachable from outside the EC2 instance.
+
+### `events` table
+
+| Column group | Columns |
+|---|---|
+| Key | `id` (bigint identity PK), `event_id` (unique) |
+| What / when / where | `event_time` (timestamptz), `event_source`, `event_name`, `event_type`, `aws_region`, `source_ip`, `user_agent`, `read_only`, `recipient_account_id` |
+| Outcome | `error_code`, `error_message` |
+| Who | `identity_type`, `identity_key`, `principal_id`, `identity_arn`, `account_id`, `access_key_id`, `user_name`, `session_issuer_arn`, `invoked_by`, `mfa_authenticated` |
+| Detail | `request_parameters` (jsonb), `resources` (jsonb) |
+| Lineage | `source_object`, `ingested_at` |
+
+Indexes: `(identity_key, event_time)` for per-identity windows and timelines, `(event_time)`
+for time-range scans, and `(event_source, event_name)` for IAM action usage.
+
+Schema changes are made only through Alembic migrations
+(`src/threatloom/db/migrations/versions/`). An integration test fails if `models.py` and
+the migrations drift apart.
 
 ## Deployment *(planned, Phase 10)*
 

@@ -11,6 +11,16 @@ dependencies = [
     "uvicorn[standard]>=0.55,<1",
     "pydantic>=2.14,<3",
     "pydantic-settings>=2.16,<3",
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "asyncpg>=0.32,<0.33",
+    "alembic>=1.20,<2",
+    "boto3>=1.44,<2",
+    "pandas>=3.1,<4",
+    "numpy>=2.5,<3",
+    "pyarrow>=26,<27",
+    "scikit-learn>=1.9,<2",
+    "mlflow-skinny==3.18.0",
+    "xgboost-cpu>=3.4,<4",
 ]
 
 [dependency-groups]
@@ -22,6 +32,11 @@ dev = [
     "httpx2>=2.18,<3",         # required by Starlette/FastAPI TestClient (replaces httpx)
     "pre-commit>=4.7,<5",
     "detect-secrets>=1.5,<2",
+    "testcontainers[postgres]>=4.15,<5",
+    "matplotlib>=3.11,<4",
+    "nbformat>=5.11,<6",
+    "nbclient>=0.11,<1",
+    "ipykernel>=7.4,<8",
 ]
 # Streamlit lives in its own group so the API image does not ship UI dependencies.
 ui = [
@@ -44,7 +59,7 @@ default-groups = ["dev"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-extend-exclude = ["src/threatloom/db/migrations/versions", "notebooks"]
+extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
 select = [
@@ -75,6 +90,12 @@ warn_unreachable = true
 module = "tests.*"
 disallow_untyped_defs = false
 
+# Third-party libraries without bundled type information. Stub packages (boto3-stubs,
+# pandas-stubs) would be extra dependencies; our own code stays strictly typed.
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore.*", "pandas", "pandas.*", "sklearn.*", "pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -92,3 +113,22 @@ branch = true
 [tool.coverage.report]
 show_missing = true
 skip_empty = true
+
+# ---------------------------------------------------------------- alembic
+# The database URL comes from DATABASE_URL via threatloom.config (see migrations/env.py).
+[tool.alembic]
+script_location = "%(here)s/src/threatloom/db/migrations"
+file_template = "%%(year)d_%%(month).2d_%%(day).2d-%%(rev)s_%%(slug)s"
+
+# Keep generated migrations lint-clean.
+[[tool.alembic.post_write_hooks]]
+name = "ruff_format"
+type = "module"
+module = "ruff"
+options = "format REVISION_SCRIPT_FILENAME"
+
+[[tool.alembic.post_write_hooks]]
+name = "ruff_fix"
+type = "module"
+module = "ruff"
+options = "check --fix REVISION_SCRIPT_FILENAME"
