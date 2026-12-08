@@ -86,6 +86,31 @@ Schema changes are made only through Alembic migrations
 (`src/threatloom/db/migrations/versions/`). An integration test fails if `models.py` and
 the migrations drift apart.
 
+### Features and labels (Phase 2)
+
+```mermaid
+flowchart LR
+    DB[(events)] -->|export, streamed| P[events.parquet]
+    P --> INJ[labels.inject_attacks<br/>7 MITRE scenarios]
+    P --> F[features.build_features<br/>1-hour identity windows]
+    INJ --> F
+    F --> L[label_features]
+    INJ --> L
+    L --> S[time split 70/15/15]
+    S --> D[dataset.parquet]
+```
+
+* **Unit of detection:** one identity (`identity_key`) during one hour. A finding points
+  at a specific principal and time range, which is what an analyst and the IAM agent need.
+* **Features** describe behaviour inside the window and compare it with the identity's
+  own past windows (first-seen actions, regions, IPs, user agents). History is only ever
+  read backwards, so there is no leakage from the future.
+* **Labels** come from attack injection because the public logs are unlabelled
+  (see `data/labels/README.md`).
+* **Rule baseline** (`ml/baseline_rules.py`): a weighted set of classic SIEM-style rules
+  (sensitive API, new-region burst, error spike, enumeration burst, new IP and agent).
+  The ML models must beat it to be worth deploying.
+
 ## Deployment *(planned, Phase 10)*
 
 ## How it would scale *(planned)*

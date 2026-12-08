@@ -20,6 +20,7 @@ costs about 11–19 ms per file access (measured), versus about 0.001 ms on the 
 | Start | `make up` (Docker Desktop must be running) |
 | Apply DB migrations | `make migrate` |
 | Load CloudTrail logs | `make ingest` (default `LOGS=data/raw/flaws_cloudtrail_logs.tar`). Idempotent: re-running inserts nothing new. Prints JSON stats to stdout (logs go to stderr). |
+| Build ML dataset | `make dataset`: exports `events` to `data/processed/events.parquet` (first run only; `--refresh` to redo), injects labelled attacks, builds 1-hour identity windows and a time-based train/val/test split (`dataset.parquet`). |
 | Count logs without a DB | `.venv/bin/python -m threatloom.ingestion.cloudtrail_loader <path> --dry-run` |
 | Stop (keep data) | `make down` |
 | Logs | `make logs` |

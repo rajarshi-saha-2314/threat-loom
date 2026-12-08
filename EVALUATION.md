@@ -15,7 +15,7 @@ tested and demonstrable. Numbers are copied from real runs, never estimated.
 | R2 | Over AWS CloudTrail logs | 🟡 | flaws.cloud dataset loaded: 1,939,207 records → **1,225,784 unique events** (713,423 byte-identical duplicates removed by `eventID`), 336 identities, 2017-02-12 → 2020-10-07 (see [Ingestion](#ingestion-flawscloud)). Code: `src/threatloom/ingestion/`, `db/models.py`; tests `tests/unit/test_normalizer.py`, `test_cloudtrail_loader.py`, `test_lambda_handler.py`, `tests/integration/test_events_ingestion.py`. **Pending:** this account's own trail (needs CloudTrail enabled, Phase 10). |
 | R3 | Unsupervised anomaly model (Isolation Forest) | ⬜ | |
 | R4 | Supervised anomaly model (XGBoost) | ⬜ | |
-| R5 | Engineered per-identity features | ⬜ | |
+| R5 | Engineered per-identity features | ✅ | 18 features per 1-hour identity window: volume, diversity, error/AccessDenied ratios, write and off-hours ratios, MITRE-mapped sensitive APIs, and *first-seen* behaviour (new actions, regions, IPs, user agents vs. the identity's own history, computed backwards only). `src/threatloom/ml/features.py`, `tests/unit/test_features.py`, `notebooks/02_feature_engineering.ipynb`. Dataset: 55,924 windows, 1,066 labelled attacks by injection ([data/labels/README.md](data/labels/README.md)). |
 | R6 | Evaluated via precision@k and PR-AUC | ⬜ | |
 | R7 | MLOps pipeline with MLflow model registry | ⬜ | |
 | R8 | Drift monitoring | ⬜ | |
